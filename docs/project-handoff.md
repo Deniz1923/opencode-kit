@@ -76,10 +76,21 @@ in an ordinary message does not trigger the handoff guidance.
 | Real HY4 Flash Free parent and simulated child quota error | The parent received the error and wrote the expected fixture result itself. One child launch and no fallback. |
 | Seqpacket socketpairs (2026-11-29) | Plain `cargo build`/`cargo test` failed in the sandbox: Rust's fork-based spawn needs `socketpair(AF_UNIX, SOCK_SEQPACKET)`, which the filter denied. A host-side probe showed a connected seqpacket pair ignores `sendto()` addresses and cannot `connect()` elsewhere, unlike datagram pairs, so the filter now allows stream and seqpacket pairs and still denies datagram pairs. New sandbox test fails on the old filter and passes on the new one; rustc, cargo build and cargo test run under the new filter. |
 | OpenCode 2.4.2 (2026-11-29) | `npm run test:opencode` passed all 51 real OpenCode integration tests against the installed 2.4.2; added to the tested versions. |
+| Live rollout of a56439e (2026-11-29) | `node cli.mjs update --apply --restart` installed runtime `426cdbce803e912a4fe3` (previously `ea5db9d421dd871b7628`; config backup under `~/.config/opencode-kit/backups/2026-11-29T02-15-22-642Z-*`). Doctor passed, and a real HY4 Flash Free Build agent compiled and ran a fresh Rust project with plain `cargo` in the sandbox. |
+| Local `npm test` on that commit | 159/160 passed. The packaged-install test fails locally with npm `ENOTCACHED` for `jsonc-parser` because it installs with `--offline` and the npm cache lacks that package; it fails identically without the change. Run `npm cache add jsonc-parser` (or populate the cache) before relying on that test locally. |
 | Deniz's live rollout | Backed up the managed configuration, updated the existing Build workflow paragraphs and installed the matching runtime. Started the stopped service and verified the loaded Build prompt, plugin, and a passing sandbox doctor. |
 
 The local scripted suite uses no provider quota. The two HY4 runs used fresh
 disposable sessions. They measure the handoff behavior only.
+
+## When OpenCode updates
+
+The installer refuses OpenCode versions missing from `TESTED` in `kit/doctor.mjs`
+("Untested opencode version ..."). After an OpenCode update, run
+`npm run test:opencode` against the installed version; if it passes, add the version to
+both lists in `kit/doctor.mjs` (installer and usage dashboard) and to the `--usage` help text
+in `cli.mjs`, record the result in the verification table, then run
+`node cli.mjs update --dry-run` and `node cli.mjs update --apply --restart`.
 
 ## Next harness work
 
