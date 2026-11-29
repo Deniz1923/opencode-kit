@@ -55,5 +55,8 @@ This is an experimental agent shell sandbox, not isolation of OpenCode itself.
   local excludes file that preserves the existing excludes file's contents.
 - A small native-x86-64 seccomp filter denies `socket(AF_UNIX)`, alternate ABIs,
   ptrace and io_uring. Unlike masking runtime directories alone, this also blocks
-  host sockets in HOME or a project. Private `socketpair` IPC still works.
+  host sockets in HOME or a project. Private stream and seqpacket `socketpair`
+  IPC still works; datagram pairs are denied because `sendto()` can address
+  filesystem sockets. Rust's std needs the seqpacket pair to spawn through fork,
+  so cargo, rustc and other Rust tools work inside the sandbox.
   Unsupported architectures or filter setup failure stop execution.

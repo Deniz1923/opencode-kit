@@ -411,8 +411,11 @@ export function runProcess(file, args, options = {}) {
 function socketFilterFD(scratchRoot) {
   // Classic seccomp BPF for the native x86-64 ABI, checked before syscall numbers.
   // Reject alternate ABIs, ptrace, io_uring (which could create sockets without
-  // socket(2)), and socket(AF_UNIX). Only private stream socketpairs remain;
-  // datagram/seqpacket endpoints can address unrelated filesystem sockets.
+  // socket(2)), and socket(AF_UNIX). Only private stream and seqpacket socketpairs
+  // remain: a datagram endpoint can sendto() unrelated filesystem sockets, while a
+  // connected seqpacket pair ignores send addresses and cannot connect elsewhere.
+  // Rust's std uses a seqpacket pair whenever it spawns through fork (pre_exec hooks,
+  // modified PATH lookups), so cargo -> rustc -> linker needs it.
   if (process.platform !== 'linux' || process.arch !== 'x64') throw unavailable('only Linux x86-64 is supported');
   const deny = 0x00050001; // SECCOMP_RET_ERRNO | EPERM
   const rows = [[0x20, 0, 0, 4], [0x15, 1, 0, 0xc000003e], [0x06, 0, 0, 0x80000000],
@@ -420,8 +423,9 @@ function socketFilterFD(scratchRoot) {
   for (const nr of [101, 425, 426, 427]) rows.push([0x15, 0, 1, nr], [0x06, 0, 0, deny]);
   rows.push([0x15, 0, 3, 41], [0x20, 0, 0, 16], [0x15, 0, 1, 1], [0x06, 0, 0, deny]);
   // Reload nr after inspecting socket's domain. Mask SOCK_CLOEXEC/NONBLOCK.
-  rows.push([0x20, 0, 0, 0], [0x15, 0, 4, 53], [0x20, 0, 0, 24], [0x54, 0, 0, 0xf],
-    [0x15, 1, 0, 1], [0x06, 0, 0, deny], [0x06, 0, 0, 0x7fff0000]);
+  // socketpair: allow SOCK_STREAM (1) and SOCK_SEQPACKET (5), deny everything else.
+  rows.push([0x20, 0, 0, 0], [0x15, 0, 5, 53], [0x20, 0, 0, 24], [0x54, 0, 0, 0xf],
+    [0x15, 2, 0, 1], [0x15, 1, 0, 5], [0x06, 0, 0, deny], [0x06, 0, 0, 0x7fff0000]);
   const bytes = Buffer.alloc(rows.length * 8);
   rows.forEach(([code, jt, jf, k], i) => { bytes.writeUInt16LE(code, i * 8); bytes[i * 8 + 2] = jt; bytes[i * 8 + 3] = jf; bytes.writeUInt32LE(k, i * 8 + 4); });
   const dir = fs.mkdtempSync(path.join(scratchRoot, '.policy-'));

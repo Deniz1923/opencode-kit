@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import net from 'node:net';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { runSandbox, runProcess, spawnSandbox, activePlaceholders, inspectScratchHealth, workspaceHash } from '../sandbox.mjs';
 
 const q = s => "'" + s.replaceAll("'", "'\\''") + "'";
@@ -117,11 +117,35 @@ test('existing nested configuration is read-only and absent nested configuration
   assert.ok(!fs.existsSync(path.join(o.workspace, 'sub/.opencode/plugin.js')));
 });
 
-test('non-stream Unix socketpair creation is denied while private stream IPC works', async t => {
+test('datagram socketpairs are denied while stream and seqpacket pairs stay private', async t => {
   const o = fixture(t);
-  const script = `import socket\na,b=socket.socketpair(socket.AF_UNIX,socket.SOCK_STREAM)\na.send(b'ok'); assert b.recv(2)==b'ok'\nfor kind in [socket.SOCK_DGRAM,socket.SOCK_SEQPACKET]:\n try: socket.socketpair(socket.AF_UNIX,kind)\n except OSError: continue\n raise SystemExit('non-stream socketpair permitted')`;
+  // socket(AF_UNIX) is denied inside the sandbox, so the host binds a datagram listener in
+  // the workspace; the sandbox can name it but a seqpacket pair must not reach it.
+  const listener = `import socket,sys\ns=socket.socket(socket.AF_UNIX,socket.SOCK_DGRAM)\ns.bind(sys.argv[1])\ns.settimeout(5)\nprint('ready',flush=True)\ntry: print('got',s.recv(16))\nexcept socket.timeout: print('none')`;
+  const host = spawn('python3', ['-c', listener, path.join(o.workspace, 'h.sock')], { stdio: ['ignore', 'pipe', 'inherit'] });
+  t.after(() => host.kill());
+  let out = '';
+  await new Promise(resolve => host.stdout.on('data', d => { out += d; if (out.includes('ready')) resolve(); }));
+  const script = [
+    'import socket',
+    'a,b=socket.socketpair(socket.AF_UNIX,socket.SOCK_STREAM)',
+    "a.send(b'ok'); assert b.recv(2)==b'ok'",
+    'a,b=socket.socketpair(socket.AF_UNIX,socket.SOCK_SEQPACKET)',
+    "a.send(b'sq'); assert b.recv(2)==b'sq'",
+    // The kernel drops the address on seqpacket sends: the bytes go to the peer.
+    "a.sendto(b'xx','h.sock'); assert b.recv(2)==b'xx'",
+    'try:',
+    " a.connect('h.sock')",
+    " raise SystemExit('seqpacket pair connected to a filesystem socket')",
+    'except OSError: pass',
+    'try: socket.socketpair(socket.AF_UNIX,socket.SOCK_DGRAM)',
+    'except OSError: pass',
+    "else: raise SystemExit('datagram socketpair permitted')",
+  ].join('\n');
   const r = await runSandbox({...o, command:'python3 -c '+q(script)});
   assert.equal(r.exit_code, 0, r.content);
+  await new Promise(resolve => host.on('exit', resolve));
+  assert.match(out, /none/, 'the host listener must receive nothing from the sandbox');
 });
 
 test('host Unix sockets and localhost network are unreachable', async t => {
