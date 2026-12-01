@@ -23,7 +23,7 @@ after an OpenCode upgrade.
 Clone the repository:
 
 ```sh
-git clone --branch v0.3.1 https://github.com/Deniz1923/opencode-kit.git
+git clone --branch v0.4.0 https://github.com/Deniz1923/opencode-kit.git
 cd opencode-kit
 npm ci --ignore-scripts
 node cli.mjs init
@@ -428,7 +428,7 @@ Python 3 is required and no model quota is consumed.
 npm test
 npm run test:opencode
 npm pack --ignore-scripts
-npm install --global ./opencode-workspace-sandbox-0.3.1.tgz --ignore-scripts
+npm install --global ./opencode-workspace-sandbox-0.4.0.tgz --ignore-scripts
 opencode-kit init
 ```
 
