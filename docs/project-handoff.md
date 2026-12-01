@@ -10,13 +10,16 @@ records. Use the README and this handoff for current behavior.
 ## Release and installed setup
 
 - [GitHub repository](https://github.com/Deniz1923/opencode-kit) and
-  [v0.3.1](https://github.com/Deniz1923/opencode-kit/tree/v0.3.1) are public.
-  The released tag was verified from an anonymous clone with a disposable
-  Linux x86-64 home, OpenCode 2.3.2, and bubblewrap 0.13.1. The test installed
-  agents alone, added the remaining components, and passed doctor.
-- Build subagent recovery first shipped on `main` in
-  [44192d7](https://github.com/Deniz1923/opencode-kit/commit/44192d7), after the
-  v0.3.1 tag. Install from that commit or a newer commit on `main` to get it.
+  [v0.4.0](https://github.com/Deniz1923/opencode-kit/tree/v0.4.0) are public.
+  v0.4.0 adds OpenCode 2.4.x support, the `worker` agent, `-w` worktrees, the
+  `worker` web-tool denial, and the bundled Claude Code skill. Before tagging,
+  a clone of the release commit was installed into a disposable home
+  (`init --sandbox --agents deniz --workflow --claude-skill --apply`) on
+  OpenCode 2.4.3 and bubblewrap 0.13.1; doctor passed. Real DeepSeek V4.1 Flash
+  Free runs through `oc-run --standalone` answered with built-in `explore`, and
+  `deniz/worker -w` wrote and verified a file in its worktree. A fresh install
+  namespaces Deniz's agents (`deniz/worker`), and an unknown `--agent` fails
+  with `Agent not found` rather than falling back.
 - Deniz's existing installation uses its own `build`, `chat`, `plan`, and
   specialist IDs with the managed sandbox, workflow, Ponytail, optional usage
   dashboard, and Superpowers. Existing delegation depth 2 was preserved. A
@@ -87,6 +90,7 @@ in an ordinary message does not trigger the handoff guidance.
 | Real DeepSeek V4.1 Flash Free `-w` smoke test (2026-12-01) | Disposable `opencode run -w --archived --title wt-smoke --agent worker -m opencode/deepseek-v4.1-flash-free` against the live persistent service created `hello.txt` (`HELLO\n`) via `write`, verified `cat hello.txt` and confirmed `~/.local/share/opencode/opencode.db` is masked (`! test -e`) inside `sandbox_shell` (`exit_code: 0`); disposable worktree and `/tmp` repo removed afterward. |
 | Claude Code `--claude-skill` integration (2026-12-01) | Bundled `integrations/claude-subagent/` (`SKILL.md` + `scripts/oc-run`) as managed component `claude-skill`. `npm test` passed 179/179 (including packaged install, `doctor --full`, `install.test.mjs`, and `cli.test.mjs`). Live `node cli.mjs init --claude-skill --dry-run` and `--apply` enrolled the existing `~/.claude/skills/opencode-subagent/` with zero conflicts and without touching `opencode.json` or the OpenCode runtime (backup under `~/.config/opencode-kit/backups/2026-12-01T13-49-05-864Z-6560cf26-ce92-47b0-8fdc-696edc6399c8`); `node cli.mjs doctor` passed all 10 checks including `Claude Code skill`. |
 | `oc-run` offline test + parallel runs (2026-12-01) | Added `test/oc-run.test.mjs` (5 tests) with a fake `opencode` on `PATH` replaying `test/fixtures/oc-run-worker.jsonl`, recorded from a real OpenCode 2.4.3 `run -w --agent worker` (home path anonymised). Covers final-answer extraction, refusal/tool-error/worktree reporting, token totals, `OC_TITLE`, refused flags, the no-answer warning, and SIGTERM interrupt. A deliberate break of answer extraction or of the interrupt call each fails one test. `npm test` 184/184. Live: 4 parallel `oc-run` calls (2 `explore`, 2 `worker -w`) on the shared service finished in 10 s, each with its own session and correct output, with worktree changes isolated and the main tree untouched. Re-record the fixture after an OpenCode upgrade that changes `--format json` events. |
+| Live rollout of v0.4.0 (2026-12-01) | `node cli.mjs update --apply --restart` installed runtime `11c36d77d671d6a021a6` (previously `5f3dff763b09cb9542d6`; backup under `~/.config/opencode-kit/backups/2026-12-01T14-47-59-759Z-*`) and the skill's agent-ID note. Doctor passed all 10 checks. On the restarted service, DeepSeek V4.1 Flash Free `explore` answered and `worker -w` wrote a file in its worktree; the worktree was removed afterwards. |
 
 The local scripted suite uses no provider quota. The two HY4 runs used fresh
 disposable sessions. They measure the handoff behavior only.

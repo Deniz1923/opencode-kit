@@ -20,6 +20,7 @@ cd <project> && timeout 900 ~/.claude/skills/opencode-subagent/scripts/oc-run --
 The user usually names one. Default `opencode-go/deepseek-v4.1-flash`; free: `opencode/deepseek-v4.1-flash-free`, `opencode/hy4-flash-free`. List: `opencode models`.
 
 ## Agents (opencode-kit sandbox profiles)
+Agent IDs depend on the install: `jq -r '.agents|keys[]' ~/.config/opencode/opencode.json`. A fresh `opencode-kit init --agents deniz` adds a namespace (`deniz/worker`, `deniz/code-reviewer`, …, while built-in `explore`/`plan` stay bare). Installs that adopted existing agents use bare IDs. A wrong ID fails with `Agent not found`. The names below omit the namespace.
 - `explore` (default), `code-reviewer`, `debugger`, `test-engineer`: read-only. They keep `read`, `glob`, `grep`, `sandbox_shell` (bwrap, no network, workspace read-only), `webfetch`, `websearch` and `skill`. They have no `edit`, `question`, `workspace_approve`, `execute`, or worktree tools. `automation_*`/`generate_*` are denied globally.
 - `worker`: headless edits. Workspace-write, `shell_unsandboxed` denied (cannot escape bwrap even with `--auto`), no subagents, questions, todos or Code Mode, max 35 steps. No `webfetch`/`websearch` (so it can't leak `.env`): if the edit depends on external docs, fetch them yourself and put the relevant parts in the brief. Review with `git status --short` + `git diff`: plain `git diff` misses new files.
 - `build`: escape hatch only, for when the child must delegate to its own subagents. It has a much bigger prompt and can ask for host escapes.
