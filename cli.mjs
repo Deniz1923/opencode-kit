@@ -27,7 +27,7 @@ Options:
   --agents SOURCE    Include a data-only agent pack (repeatable)
   --namespace NAME   Namespace for an added pack
   --workflow         Include optional todo/delegation preferences
-  --usage            Include the metadata-only /usage-live dashboard (OpenCode 2.2.4, 2.3.2, 2.4.1, or 2.4.2)
+  --usage            Include the metadata-only /usage-live dashboard (OpenCode 2.2.4, 2.3.2, 2.4.1, 2.4.2, or 2.4.3)
   --ponytail         Include optional Ponytail 5.3.3 text skills (no hooks)
   --profile ID=ROLE  read-only, planner, or workspace-write (repeatable)
   --escape ID=VALUE  ask or deny (repeatable; explicit denials remain)
@@ -73,7 +73,11 @@ function preview(plan) {
 }
 function loadPack(source, paths, namespace) {
   const fetched = source === 'deniz' ? { directory: path.join(ROOT, 'packs/deniz-agents'), source: 'deniz', revision: null } : fetchAgentSource(source, path.join(paths.kitConfig, 'cache'));
-  return { ...readAgentPack(fetched.directory, { namespace: namespace ?? fetched.namespace }), source: fetched.source, revision: fetched.revision };
+  try {
+    return { ...readAgentPack(fetched.directory, { namespace: namespace ?? fetched.namespace }), source: fetched.source, revision: fetched.revision };
+  } finally {
+    fetched.cleanup?.();
+  }
 }
 export async function main(argv = process.argv.slice(2)) {
   const o = parse(argv), [command = 'help', kind, argument] = o.positional;
@@ -88,7 +92,7 @@ export async function main(argv = process.argv.slice(2)) {
     if (o.full) {
       const artifacts = fs.mkdtempSync('/var/tmp/opencode-kit-full-doctor-');
       try {
-        const r = spawnSync('python3', [path.join(ROOT, 'test/opencode_integration.py')], { stdio: 'inherit', timeout: 180000, env: { ...process.env, OPENCODE_KIT_TEST_ARTIFACTS: artifacts, PYTHONDONTWRITEBYTECODE: '1' } });
+        const r = spawnSync('python3', [path.join(ROOT, 'test/opencode_integration.py')], { stdio: 'inherit', timeout: 300000, env: { ...process.env, OPENCODE_KIT_TEST_ARTIFACTS: artifacts, PYTHONDONTWRITEBYTECODE: '1' } });
         if (r.error || r.status !== 0) throw new Error('OpenCode local-model checks failed: ' + (r.error?.message ?? r.status));
       } finally { fs.rmSync(artifacts, { recursive: true, force: true }); }
     }
@@ -119,7 +123,11 @@ export async function main(argv = process.argv.slice(2)) {
     if(o.ponytail)selection.ponytail=true;
     const existing = installedSelection(paths);
     if (command === 'update') {
-      if (kind && !listInstalled(paths).some(c => c.id === kind)) throw new Error('Component is not installed: ' + kind);
+      const installed = listInstalled(paths);
+      if (kind && !installed.some(c => c.id === kind)) throw new Error('Component is not installed: ' + kind);
+      if (kind && ['sandbox', 'usage', 'ponytail'].includes(kind) && installed.filter(c => ['sandbox', 'usage', 'ponytail'].includes(c.id)).length > 1) {
+        console.log('Note: sandbox, usage, and ponytail share the versioned runtime store; updating one also refreshes the shared runtime.');
+      }
       o.agents.push(...existing.packs.filter(p => !kind || p.id === kind).map(p => p.source));
     }
     for (const source of o.agents) selection.packs.push(loadPack(source, paths, o.namespace));

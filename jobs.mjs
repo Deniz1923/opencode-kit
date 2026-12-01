@@ -245,14 +245,17 @@ export function createJobManager({
     return [...jobs.values()]
       .filter(j => j.sessionID === sessionID)
       .sort((a, b) => b.startedAt - a.startedAt)
-      .map(j => ({
-        job_id: j.id,
-        status: j.status,
-        exit_code: j.status === 'running' ? undefined : j.result?.exit_code,
-        elapsed_ms: Math.max(0, (j.endedAt ?? Date.now()) - j.startedAt),
-        log_path: j.logPath,
-        command: j.command,
-      }));
+      .map(j => {
+        if (j.status !== 'running') j.reported = true;
+        return {
+          job_id: j.id,
+          status: j.status,
+          exit_code: j.status === 'running' ? undefined : j.result?.exit_code,
+          elapsed_ms: Math.max(0, (j.endedAt ?? Date.now()) - j.startedAt),
+          log_path: j.logPath,
+          command: j.command,
+        };
+      });
   }
 
   function pendingForContext(sessionID, limit = 6) {
@@ -264,7 +267,6 @@ export function createJobManager({
         job_id: j.id,
         status: j.status,
         exit_code: j.status === 'running' ? undefined : j.result?.exit_code,
-        elapsed_ms: Math.max(0, (j.endedAt ?? Date.now()) - j.startedAt),
         log_path: j.logPath,
         command: j.command,
       }));

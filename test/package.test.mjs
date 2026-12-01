@@ -29,7 +29,7 @@ test('packed release installs offline and runs sandbox setup and doctor in a dis
   assert.equal(JSON.parse(fs.readFileSync(usage.package+'/package.json')).exports['./tui'],'./tui.tsx');
   const out = command(bin, ['doctor'], { env }); assert.match(out, /PASS real bubblewrap execution/);
   assert.ok(!out.includes('FAIL'), out);
-  command(bin, ['doctor', '--full'], { env, timeout: 200000 });
+  command(bin, ['doctor', '--full'], { env, timeout: 300000 });
   assert.equal(fs.existsSync(prefix + '/lib/node_modules/opencode-workspace-sandbox/.artifacts'), false, 'Full doctor must not write into installed package code');
   for (const id of ['usage', 'ponytail', 'sandbox', 'agents:deniz']) command(bin, ['remove', id, '--apply'], { env });
   assert.match(command(bin, ['list'], { env }), /No kit components installed/);

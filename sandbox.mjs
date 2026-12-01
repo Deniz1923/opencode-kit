@@ -4,7 +4,7 @@ import os from 'node:os';
 import { createHash, randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
-import { planningRoot, privatePaths, policyPaths } from './policy.mjs';
+import { planningRoot, privatePaths, policyPaths, canonicalTarget } from './policy.mjs';
 
 export const INSTALL_DIR = path.dirname(fileURLToPath(import.meta.url));
 const SPECIAL_ROOTS = new Set(['/', '/tmp', '/run', '/dev/shm', '/dev', '/proc', '/sys']);
@@ -267,6 +267,12 @@ export function spawnProcess(file, args, {
   let logFD;
   let logBytes = 0;
   let logCapped = false;
+  let spillFailed = false;
+  const capLabel = maxLogBytes === MAX_LOG_BYTES
+    ? '10 MiB'
+    : maxLogBytes >= 1024 * 1024
+      ? `${(maxLogBytes / (1024 * 1024)).toFixed(1)} MiB`
+      : `${maxLogBytes} bytes`;
   const openLog = target => {
     logFD = fs.openSync(target, fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_WRONLY | fs.constants.O_NOFOLLOW, 0o600);
     activeLogPath = target;
@@ -276,7 +282,7 @@ export function spawnProcess(file, args, {
     const remaining = maxLogBytes - logBytes;
     if (remaining <= 0) {
       logCapped = true;
-      const notice = Buffer.from('\n[log truncated at 10 MiB]\n');
+      const notice = Buffer.from(`\n[log truncated at ${capLabel}]\n`);
       try { fs.writeSync(logFD, notice); } catch { /* ignore */ }
       return;
     }
@@ -285,7 +291,7 @@ export function spawnProcess(file, args, {
     logBytes += slice.length;
     if (buf.length > remaining) {
       logCapped = true;
-      const notice = Buffer.from('\n[log truncated at 10 MiB]\n');
+      const notice = Buffer.from(`\n[log truncated at ${capLabel}]\n`);
       try { fs.writeSync(logFD, notice); } catch { /* ignore */ }
     }
   };
@@ -325,12 +331,12 @@ export function spawnProcess(file, args, {
     appendRecent(chunk);
     const nextLines = lineCount + countNewlines(chunk);
     const willByteTruncate = byteTruncated || (headSize + tailSize + chunk.length > HEAD_BYTES + TAIL_BYTES);
-    if (logFD === undefined && spillLog && (willByteTruncate || nextLines > MAX_INLINE_LINES)) {
+    if (logFD === undefined && spillLog && !spillFailed && (willByteTruncate || nextLines > MAX_INLINE_LINES)) {
       try {
         openLog(spillLog());
         if (headSize > 0) writeLog(head.subarray(0, headSize));
         if (tailSize > 0) writeLog(tail.subarray(0, tailSize));
-      } catch { /* Best effort; inline truncation still applies. */ }
+      } catch { spillFailed = true; /* Best effort; inline truncation still applies. */ }
     }
     if (logFD !== undefined) writeLog(chunk);
     lineCount = nextLines;
@@ -448,7 +454,18 @@ function addGitWorktreeMounts(directory, meta, mounts) {
   }
 }
 
-async function scanTree(rootDir, mounts, placeholderDirs, workspace, cwd, concurrency = 16) {
+function resolveReservedSymlink(file, name, workspace, unsafeTargets) {
+  if (name === '.git') throw unavailable('symlinked .git is unsupported');
+  let target;
+  try { target = canonicalTarget(file); }
+  catch { throw unavailable('symlinked reserved configuration path: ' + file); }
+  if (unsafeTargets.some(p => inside(target, p) || inside(p, target))) {
+    throw unavailable('symlinked reserved configuration path: ' + file);
+  }
+  return inside(target, workspace) && fs.existsSync(target) ? target : null;
+}
+
+async function scanTree(rootDir, mounts, placeholderDirs, workspace, cwd, unsafeTargets = [], concurrency = 16) {
   const queue = [rootDir];
   let active = 0;
   let failure = null;
@@ -480,7 +497,9 @@ async function scanTree(rootDir, mounts, placeholderDirs, workspace, cwd, concur
                 catch (err) { if (err.code === 'ENOENT') continue; throw err; }
               }
               if (isLink) {
-                throw unavailable(entry.name === '.git' ? 'symlinked .git is unsupported' : 'symlinked reserved configuration path: ' + file);
+                const resolved = resolveReservedSymlink(file, entry.name, workspace, unsafeTargets);
+                if (resolved) mounts.add(resolved);
+                continue;
               }
               mounts.add(file);
               if (entry.name === '.git') addGitWorktreeMounts(directory, file, mounts);
@@ -573,9 +592,11 @@ export async function spawnSandbox({
       '--ro-bind', '/', '/', '--dev', '/dev', '--proc', '/proc', '--tmpfs', '/run', '--tmpfs', '/tmp', '--tmpfs', '/dev/shm'];
     if (!SPECIAL_ROOTS.has(workspace)) args.push(writable ? '--bind' : '--ro-bind', workspace, workspace);
 
+    const unsafeSymlinkTargets = [realScratchRoot];
     // Optional safe /tmp/opencode bridge (host /tmp remains isolated via --tmpfs /tmp).
     if (nativeTempRoot && isSafeOwnedDir(nativeTempRoot)) {
       const realTemp = fs.realpathSync(nativeTempRoot);
+      unsafeSymlinkTargets.push(realTemp);
       if (realTemp !== realScratchRoot && !inside(workspace, realTemp)) {
         args.push(writable ? '--bind' : '--ro-bind', realTemp, realTemp);
       }
@@ -589,7 +610,7 @@ export async function spawnSandbox({
 
     if (writable) {
       const placeholderDirs = new Set([workspace, cwd]);
-      await scanTree(workspace, protectedPaths, placeholderDirs, workspace, cwd);
+      await scanTree(workspace, protectedPaths, placeholderDirs, workspace, cwd, unsafeSymlinkTargets);
       await withCoordLock(realScratchRoot, hash, async () => {
         const legacyLock = path.join(realScratchRoot, hash + '.lock');
         try {
@@ -626,8 +647,12 @@ export async function spawnSandbox({
               protectedPaths.add(file);
             } catch (e) {
               if (e.code !== 'EEXIST') throw e;
-              if (fs.lstatSync(file).isSymbolicLink()) throw unavailable('symlinked reserved configuration path: ' + file);
-              protectedPaths.add(file);
+              if (fs.lstatSync(file).isSymbolicLink()) {
+                const resolved = resolveReservedSymlink(file, name, workspace, unsafeSymlinkTargets);
+                if (resolved) protectedPaths.add(resolved);
+              } else {
+                protectedPaths.add(file);
+              }
             }
           }
         }
@@ -678,7 +703,7 @@ export async function spawnSandbox({
         narrowFDs.push(fd);
         if (fs.realpathSync('/proc/self/fd/' + fd) !== target) throw unavailable('planning root changed during setup');
         mounts.push('--bind-fd', String(4 + i), target);
-        await scanTree(target, plannerMeta, null, workspace, cwd);
+        await scanTree(target, plannerMeta, null, workspace, cwd, unsafeSymlinkTargets);
       }
       if (plannerMeta.size) {
         await withCoordLock(realScratchRoot, hash, async () => {

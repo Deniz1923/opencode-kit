@@ -62,6 +62,10 @@ test('Deniz specialist subagents declare step budgets and background/log guidanc
   assert.equal(pack.agents['deniz/code-reviewer'].steps, 20);
   assert.equal(pack.agents['deniz/debugger'].steps, 25);
   assert.equal(pack.agents['deniz/test-engineer'].steps, 20);
+  assert.equal(pack.agents['deniz/worker'].mode, 'primary');
+  assert.equal(pack.agents['deniz/worker'].hidden, true);
+  assert.equal(pack.agents['deniz/worker'].steps, 35);
+  assert.deepEqual(pack.access['deniz/worker'], { profile: 'workspace-write', shell: true, escape: 'deny', planningRoots: [] });
   assert.match(pack.agents['deniz/debugger'].system, /sandbox_job/);
   assert.match(pack.agents['deniz/test-engineer'].system, /sandbox_job/);
 });

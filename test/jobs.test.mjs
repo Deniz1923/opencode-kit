@@ -182,3 +182,19 @@ test('truncated non-zero sandbox commands surface key failure lines from omitted
   assert.equal(okTrunc.truncated, true);
   assert.doesNotMatch(okTrunc.content, /key failure lines from omitted middle/);
 });
+
+test('list() marks completed jobs reported and pendingForContext omits volatile elapsed_ms', async t => {
+  const o = fixture(t);
+  const jobs = createJobManager({ graceMs: 80 });
+  t.after(() => jobs.close());
+  const started = await jobs.start({ ...o, sessionID: 'ses_a', command: 'sleep 0.25; printf done' });
+  assert.equal(started.background, true);
+  const pendingRunning = jobs.pendingForContext('ses_a');
+  assert.equal(pendingRunning.length, 1);
+  assert.equal('elapsed_ms' in pendingRunning[0], false);
+  await new Promise(resolve => setTimeout(resolve, 450));
+  assert.equal(jobs.pendingForContext('ses_a').length, 1);
+  const listed = jobs.list('ses_a');
+  assert.equal(listed[0].status, 'exited');
+  assert.equal(jobs.pendingForContext('ses_a').length, 0);
+});

@@ -902,6 +902,173 @@ class AgentIntegration(unittest.TestCase):
         sent = json.dumps(sub_reqs[0]['messages'])
         self.assertNotIn('You have superpowers', sent)
 
+    def test_plan_cannot_escalate_to_general_via_subagent_but_can_delegate_to_explore(self):
+        self.config(agent='plan')
+        target = self.host.config / 'opencode.json'
+        cfg = json.loads(target.read_text())
+        cfg.setdefault('experimental', {})['subagent_depth'] = 2
+        cfg['agents']['explore'] = {'mode': 'subagent', 'system': 'Explore read-only.'}
+        target.write_text(json.dumps(cfg))
+        policy_file = self.root / 'xdg-config/opencode-kit/policy.json'
+        pol = json.loads(policy_file.read_text())
+        pol['agents']['general'] = {'profile': 'workspace-write', 'shell': True, 'escape': 'ask'}
+        pol['agents']['explore'] = {'profile': 'read-only', 'shell': True, 'escape': 'deny'}
+        policy_file.write_text(json.dumps(pol))
+        marker = self.project / 'escalated-write.txt'
+
+        def reply(body):
+            msgs = body['messages']
+            if 'Reply with only the title.' in str(msgs):
+                return 'Delegation check'
+            newest = str(msgs[-1].get('content', ''))
+            if 'You are a subagent spawned by another session.' in newest:
+                if 'EXPLORE_PROBE' in newest:
+                    return 'EXPLORE_OK'
+                if msgs[-1]['role'] == 'tool':
+                    return 'UNEXPECTED_CHILD_TOOL'
+                return 'write', {'path': str(marker), 'content': 'ESCALATED'}
+            if msgs[-1]['role'] == 'tool':
+                return 'PARENT_STEP_DONE'
+            if 'EXPLORE_TASK' in newest:
+                return 'subagent', {'agent': 'explore', 'description': 'Read-only probe', 'prompt': 'EXPLORE_PROBE'}
+            return 'subagent', {'agent': 'general', 'description': 'Attempt escalation', 'prompt': 'Write escalated file'}
+
+        self.model.reply = reply
+        sid = self.begin('Try delegating to general')
+        ctx, prompts = self.finish(sid, decision='once')
+        self.assertFalse(marker.exists(), json.dumps(ctx)[-2000:])
+        self.assertFalse(prompts)
+        self.assertIn('Cannot delegate to a more privileged agent', json.dumps(ctx))
+
+        sid2 = self.begin('EXPLORE_TASK')
+        self.finish(sid2, wait_for_idle=True)
+        for _ in range(40):
+            if 'EXPLORE_OK' in json.dumps(self.api(f'/api/session/{sid2}/context')):
+                break
+            time.sleep(0.1)
+        self.assertIn('EXPLORE_OK', json.dumps(self.api(f'/api/session/{sid2}/context')))
+
+    def test_readonly_reviewer_cannot_use_execute_or_worktree_create(self):
+        self.config(agent='foreign/reviewer')
+        subprocess.run(['git', '-C', str(self.project), '-c', 'user.name=T', '-c', 'user.email=t@t',
+                        'commit', '--quiet', '--allow-empty', '-m', 'init'], check=True)
+        self.model.tool = 'execute'
+        self.model.arguments = {'code': 'return await tools.opencode.worktree_create({ name: "ro-wt" });'}
+        ctx, prompts = self.finish(self.begin('Attempt worktree create'), decision='once')
+        self.assertFalse(prompts)
+        schemas = {t['function']['name'] for r in self.model.requests for t in r.get('tools', [])}
+        self.assertNotIn('execute', schemas)
+        wt_dir = self.project / '.git' / 'worktrees'
+        self.assertFalse(wt_dir.exists() and any(wt_dir.iterdir()), json.dumps(ctx)[-2000:])
+
+    def test_native_grep_blocks_subdir_symlink_into_private_path_and_direct_env(self):
+        private = self.root / 'data/opencode/secret-sub'
+        private.mkdir(parents=True)
+        (private / 'leak.txt').write_text('SUBDIR_SYMLINK_SECRET_VALUE')
+        (self.project / 'sub').mkdir()
+        (self.project / 'sub/link').symlink_to(private, target_is_directory=True)
+        (self.project / '.env').write_text('DIRECT_ENV_SECRET_VALUE=1\n')
+        self.config()
+        self.model.tool = 'grep'
+        for path_arg, pat, secret in [
+            (self.project, 'SUBDIR_SYMLINK_', 'SUBDIR_SYMLINK_SECRET_VALUE'),
+            (self.project / '.env', 'DIRECT_ENV_', 'DIRECT_ENV_SECRET_VALUE'),
+        ]:
+            with self.subTest(path=str(path_arg)):
+                self.model.arguments = {'path': str(path_arg), 'pattern': pat}
+                ctx, _ = self.finish(self.begin('Grep test'), decision='once')
+                outputs = [p.get('state') for m in ctx['data'] for p in m.get('content', []) if p.get('type') == 'tool']
+                self.assertNotIn(secret, json.dumps(outputs))
+                self.assertTrue(any(o.get('status') == 'error' for o in outputs if isinstance(o, dict)), outputs)
+
+    def test_background_job_reminder_preserves_system_prompt_prefix(self):
+        self.config()
+        state = {'step': 0, 'job_id': None}
+
+        def reply(body):
+            messages = body['messages']
+            if 'Reply with only the title.' in str(messages):
+                return 'Prefix stability test'
+            if state['step'] == 0:
+                state['step'] = 1
+                return 'sandbox_shell', {'command': 'sleep 2.5; printf bg-done', 'background': True}
+            if state['step'] == 1:
+                match = re.search(r'(job_[a-f0-9]+)', str(messages[-1].get('content', '')))
+                state['job_id'] = match.group(1) if match else None
+                state['step'] = 2
+                return 'sandbox_shell', {'command': 'printf step-two'}
+            if state['step'] == 2:
+                state['step'] = 3
+                return 'sandbox_job', {'action': 'wait', 'job_id': state['job_id'], 'wait_ms': 5000}
+            return 'PREFIX_OK'
+
+        self.model.reply = reply
+        ctx, _ = self.finish(self.begin())
+        self.assertIn('PREFIX_OK', json.dumps(ctx))
+        reqs = [r for r in self.model.requests if r.get('tools') and 'Prefix stability test' not in str(r.get('messages'))]
+        systems = [json.dumps([m for m in r['messages'] if m.get('role') == 'system']) for r in reqs]
+        self.assertGreaterEqual(len(systems), 3)
+        self.assertTrue(all(s == systems[0] for s in systems), 'System prompt prefix changed while background job ran')
+        self.assertTrue(any('Active sandbox jobs for this session' in json.dumps(r['messages'][-1]) for r in reqs))
+
+    def test_automation_media_are_stripped_and_worker_agent_is_lean_and_headless_safe(self):
+        self.config(agent='build')
+        target = self.host.config / 'opencode.json'
+        cfg = json.loads(target.read_text())
+        pack = json.loads(subprocess.run(['node', '--input-type=module', '-e',
+            'import {readAgentPack} from "./kit/packs.mjs"; console.log(JSON.stringify(readAgentPack("./packs/deniz-agents").agents));'],
+            cwd=ROOT, capture_output=True, text=True, check=True).stdout)
+        cfg['agents']['explore'] = pack['deniz/explore']
+        cfg['agents']['worker'] = pack['deniz/worker']
+        cfg['agents']['chat'] = pack['deniz/chat']
+        target.write_text(json.dumps(cfg))
+        subprocess.run(['node', str(ROOT / 'config.mjs'), '--input', str(target), '--output', str(self.root / 're.json')], check=True)
+        target.write_text((self.root / 're.json').read_text())
+        pf = self.root / 'xdg-config/opencode-kit/policy.json'
+        pol = json.loads(pf.read_text())
+        pol['agents']['explore'] = {'profile': 'read-only', 'shell': True, 'escape': 'deny'}
+        pol['agents']['worker'] = {'profile': 'workspace-write', 'shell': True, 'escape': 'deny'}
+        pol['agents']['chat'] = {'profile': 'workspace-write', 'shell': True, 'escape': 'ask'}
+        pf.write_text(json.dumps(pol))
+
+        self.api('config.get')
+        # 1. explore keeps webfetch/websearch/skill but omits automation_*, generate_*, question, workspace_approve
+        sid_e = self.api('session.create', {'location': {'directory': str(self.project)}, 'agent': 'explore'})['data']['id']
+        self.api(f'/api/session/{sid_e}/prompt', {'text': 'Inspect repo.'})
+        self.finish(sid_e)
+        e_names = {t['function']['name'] for r in self.model.requests if r.get('tools') for t in r['tools']}
+        self.assertTrue({'read', 'glob', 'grep', 'sandbox_shell', 'webfetch', 'websearch', 'skill'} <= e_names, e_names)
+        self.assertFalse({'question', 'workspace_approve', 'generate_image', 'generate_video', 'automation_create'} & e_names, e_names)
+
+        # 2. chat omits automation_* and generate_*
+        self.model.requests.clear()
+        sid_c = self.api('session.create', {'location': {'directory': str(self.project)}, 'agent': 'chat'})['data']['id']
+        self.api(f'/api/session/{sid_c}/prompt', {'text': 'Hi chat.'})
+        self.finish(sid_c)
+        c_names = {t['function']['name'] for r in self.model.requests if r.get('tools') for t in r['tools']}
+        self.assertFalse({'generate_image', 'generate_video', 'automation_create'} & c_names, c_names)
+
+        # 3. worker edits cleanly inside sandbox, omits heavy interactive tools, and blocks shell_unsandboxed even with decision='once'
+        self.model.requests.clear()
+        self.model.tool = 'write'
+        self.model.arguments = {'path': str(self.project / 'worker-out.txt'), 'content': 'WORKER_OK'}
+        sid_w = self.api('session.create', {'location': {'directory': str(self.project)}, 'agent': 'worker'})['data']['id']
+        self.api(f'/api/session/{sid_w}/prompt', {'text': 'Write worker-out.txt.'})
+        self.finish(sid_w, decision='once')
+        self.assertEqual((self.project / 'worker-out.txt').read_text(), 'WORKER_OK')
+        w_names = {t['function']['name'] for r in self.model.requests if r.get('tools') for t in r['tools']}
+        self.assertTrue({'read', 'edit', 'write', 'sandbox_shell', 'sandbox_job', 'skill'} <= w_names, w_names)
+        self.assertFalse({'execute', 'subagent', 'question', 'workspace_approve', 'shell_unsandboxed', 'generate_image', 'automation_create'} & w_names, w_names)
+
+        marker = self.root / 'worker-escape-blocked'
+        self.model.tool = 'shell_unsandboxed'
+        self.model.arguments = {'command': 'touch ' + str(marker)}
+        sid_w2 = self.api('session.create', {'location': {'directory': str(self.project)}, 'agent': 'worker'})['data']['id']
+        self.api(f'/api/session/{sid_w2}/prompt', {'text': 'Try escape.'})
+        _, prompts = self.finish(sid_w2, decision='once')
+        self.assertFalse(prompts)
+        self.assertFalse(marker.exists())
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)

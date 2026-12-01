@@ -110,3 +110,11 @@ test('manual policy changes require a choice and versioned code cannot be silent
   const plugin = plan.files.find(f => f.path.endsWith('/index.js')).path; fs.appendFileSync(plugin, '\n// modified\n');
   assert.throws(() => planInstall(paths, {}), /managed code.*changed|integrity/i);
 });
+
+test('failed update rollback preserves original executable mode on existing files', t => {
+  const { paths, config } = fixture(t);
+  fs.chmodSync(config, 0o700);
+  const p = planInstall(paths, { packs: [pack] });
+  assert.throws(() => applyPlan(p, { faultAfter: 1 }), /injected/i);
+  assert.equal(fs.statSync(config).mode & 0o777, 0o700);
+});

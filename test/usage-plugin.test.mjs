@@ -35,10 +35,14 @@ test('usage plugin uses only whitelisted live metadata, exposes RPC and cleans u
  await cleanup();assert.equal(closed,true);
 });
 
-test('telemetry observation failures do not reject model or tool hooks',async()=>{
- const hooks=new Map();const ctx={app:{version:'2.2.4'},session:{hook:async(n,f)=>hooks.set(n,f),get:async()=>{throw new Error('metadata unavailable');}},
-  tool:{hook:async(n,f)=>hooks.set(n,f)},event:{subscribe:()=>({async *[Symbol.asyncIterator](){}})},rpc:{register:async()=>{}}};
+test('telemetry observation failures do not reject model or tool hooks or permanently disconnect',async()=>{
+ const hooks=new Map();let handlers;
+ const ctx={app:{version:'2.2.4'},session:{hook:async(n,f)=>hooks.set(n,f),get:async()=>{throw new Error('metadata unavailable');}},
+  tool:{hook:async(n,f)=>hooks.set(n,f)},event:{subscribe:()=>({[Symbol.asyncIterator](){return {next:()=>new Promise(()=>{}),return:async()=>({done:true})};}})},rpc:{register:async(_d,impl)=>handlers=impl}};
  const stop=await createUsagePlugin().setup(ctx);
  await assert.doesNotReject(hooks.get('model.request')({sessionID:'s',agent:'build',kind:'primary'}));
+ const snap=await handlers.snapshot({sessionID:'s'});
+ assert.equal(snap.connected,true);
+ assert.equal(snap.totals.modelCalls,1);
  await stop();
 });

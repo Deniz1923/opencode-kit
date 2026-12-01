@@ -128,3 +128,13 @@ test('new execution counters reset while observed session totals remain cumulati
  const s=c.snapshot('s');assert.equal(s.totals.modelCalls,2);assert.equal(s.sessions[0].currentRun.totals.modelCalls,1);
  assert.match(formatUsage(s).join('\n'),/Latest run counters.*1 calls/);
 });
+
+test('active compaction request does not inflate primary model wait/stream wall time',()=>{
+ const {c,at}=fixture();c.ensure('s',{agent:'build',model});
+ c.modelRequest({sessionID:'s',agent:'compaction',model,kind:'compaction'});
+ at(6000);
+ assert.equal(c.snapshot('s').timing.modelMs,0);
+ c.event(event('session.compaction.ended',{sessionID:'s',model,tokens,cost:0}));
+ at(7000);
+ assert.equal(c.snapshot('s').timing.modelMs,0);
+});

@@ -161,7 +161,8 @@ export class UsageCollector {
  snapshot(id){
   const now=this.clock(),family=this.family(id),all={model:[],tool:[]};
   const sessions=family.map(r=>{
-   const intervals={model:[...r.intervals.model,...[...r.activeModels.values()].map(start=>[start,now])],
+   const primaryStart=r.activeModels.get('primary');
+   const intervals={model:[...r.intervals.model,...(primaryStart!==undefined?[[primaryStart,now]]:[])],
     tool:[...r.intervals.tool,...[...r.activeTools.values()].map(start=>[start,now])]};
    all.model.push(...intervals.model);all.tool.push(...intervals.tool);
    const currentRun=r.run?{startedAt:r.run.startedAt,elapsedMs:Math.max(0,(r.run.endedAt??now)-r.run.startedAt),

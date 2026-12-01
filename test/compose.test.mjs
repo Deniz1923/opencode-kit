@@ -61,3 +61,27 @@ test('renamed agents retain scoped shell denials in both replacement tools', () 
   const r = compose('{"agents":{"alice/reviewer":{"system":"existing"}}}', { sandbox: true, packs: [restricted], paths, pluginPath: '/store/plugin' }, { '["agents","alice/reviewer"]': { action: 'rename', name: 'alice/renamed' } });
   for (const action of ['sandbox_shell', 'shell_unsandboxed']) assert.ok(r.config.agents['alice/renamed'].permissions.some(p => p.action === action && p.resource === 'printf forbidden*' && p.effect === 'deny'));
 });
+
+test('compose with sandbox honors explicit escape=ask and planningRoots overrides on existing agents', () => {
+  const existing = JSON.stringify({
+    agents: {
+      debugger: { mode: 'subagent', system: 'Debug.' },
+      plan: {
+        mode: 'primary',
+        permissions: [
+          { action: 'edit', resource: '*', effect: 'deny' },
+          { action: 'edit', resource: 'docs/superpowers/plans/**', effect: 'allow' },
+        ],
+      },
+    },
+  });
+  const r = compose(existing, {
+    sandbox: true, paths, pluginPath: '/store/sandbox',
+    profiles: { debugger: { escape: 'ask' }, plan: { planningRoots: ['docs/designs'] } },
+  });
+  assert.equal(r.policy.agents.debugger.escape, 'ask');
+  assert.ok(!r.config.agents.debugger.permissions.some(p => p.action === 'shell_unsandboxed' && p.effect === 'deny'));
+  assert.equal(r.policy.agents.plan.profile, 'planner');
+  assert.deepEqual(r.policy.agents.plan.planningRoots, ['docs/designs']);
+  assert.ok(r.config.agents.plan.permissions.some(p => p.action === 'edit' && p.resource === 'docs/designs/**' && p.effect === 'allow'));
+});

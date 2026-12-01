@@ -7,6 +7,7 @@ import { compose, parseConfig, patchConfig } from './compose.mjs';
 import { inside, loadPolicy } from '../policy.mjs';
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
+const PACKAGE_VERSION = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version;
 const CODE = ['index.js', 'sandbox.mjs', 'jobs.mjs', 'policy.mjs', 'defaults.mjs', 'workflow-policy.mjs', 'workspaces.mjs'];
 const digest = text => text === null ? null : createHash('sha256').update(text).digest('hex');
 const json = value => JSON.stringify(value, null, 2) + '\n';
@@ -98,7 +99,7 @@ function codeFiles(paths) {
   include('integrations/superpowers');
   include('integrations/usage');
   include('integrations/ponytail');
-  content.push(['package.json', json({ name: 'opencode-workspace-sandbox', type: 'module', version: '0.3.1', private: true }), 0o600]);
+  content.push(['package.json', json({ name: 'opencode-workspace-sandbox', type: 'module', version: PACKAGE_VERSION, private: true }), 0o600]);
   const hash = digest(json(content)); const directory = path.join(paths.store, 'versions', hash.slice(0, 20));
   return { directory, hash, files: content.map(([name, after, mode]) => ({ path: path.join(directory, name), after, mode })) };
 }
@@ -154,6 +155,9 @@ export function planInstall(paths, requested = {}, resolutions = {}, { remove } 
   if (code) files.unshift(...code.files);
   for (const f of files) {
     f.before = read(f.path, f.path !== file);
+    if (f.before !== null) {
+      try { f.beforeMode = fs.statSync(f.path).mode & 0o777; } catch { /* ignore */ }
+    }
     if (inside(f.path, path.join(paths.store, 'versions')) && f.before !== null && f.before !== f.after) throw new Error('Managed code integrity changed: ' + f.path);
     f.expected = digest(f.before);
     if (f.path === paths.policy && !state && f.before !== null) throw new Error('Unmanaged policy already exists; preserve it before setup');
@@ -200,7 +204,7 @@ function rollback(paths, journal) {
     const current = digest(read(file.path));
     if (current !== digest(file.before) && current !== digest(file.after)) throw new Error('Recovery conflict: file changed after interruption: ' + file.path);
   }
-  for (const file of [...journal.files].reverse()) if (digest(read(file.path)) !== digest(file.before)) atomic(file.path, file.before);
+  for (const file of [...journal.files].reverse()) if (digest(read(file.path)) !== digest(file.before)) atomic(file.path, file.before, file.beforeMode ?? 0o600);
   fs.unlinkSync(journalPath(paths));
 }
 export function recover(paths) {
@@ -218,7 +222,7 @@ export function applyPlan(plan, { faultAfter, interruptAfter } = {}) {
     if (!files.length) return { changed: false, components: plan.components };
     const backup = path.join(plan.paths.kitConfig, 'backups', new Date().toISOString().replace(/[:.]/g, '-') + '-' + randomUUID());
     fs.mkdirSync(backup, { recursive: true, mode: 0o700 });
-    journal = { schemaVersion: 1, configFile: plan.configFile, files: files.map(f => ({ path: f.path, before: f.before, after: f.after })) };
+    journal = { schemaVersion: 1, configFile: plan.configFile, files: files.map(f => ({ path: f.path, before: f.before, after: f.after, ...(f.beforeMode !== undefined ? { beforeMode: f.beforeMode } : {}) })) };
     atomic(path.join(backup, 'transaction.json'), json(journal));
     atomic(journalPath(plan.paths), json(journal));
     for (const [index, file] of files.entries()) {

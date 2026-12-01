@@ -13,6 +13,14 @@
       }
     },
     {
+      "file": "agents/worker.md",
+      "id": "worker",
+      "access": {
+        "profile": "workspace-write",
+        "escape": "deny"
+      }
+    },
+    {
       "file": "agents/chat.md",
       "id": "chat",
       "access": {

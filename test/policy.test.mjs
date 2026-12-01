@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
-import { validatePolicy, loadPolicy, agentAccess, canEdit, isProjectConfigEdit, policyPaths, canonicalTarget } from '../policy.mjs';
+import { validatePolicy, loadPolicy, agentAccess, canEdit, isProjectConfigEdit, policyPaths, canonicalTarget, exceedsAccess, intersectAccess } from '../policy.mjs';
 
 const policy = { schemaVersion: 1, scratchRoot: '/tmp/opencode/sandbox', agents: {
   build: { profile: 'workspace-write', shell: true, escape: 'ask' },
@@ -84,4 +84,25 @@ test('isProjectConfigEdit distinguishes project config/agent paths from Git meta
     '/work/project/src/main.js',
     '/other/opencode.json',
   ]) assert.equal(isProjectConfigEdit(file, ws), false, file);
+});
+
+test('exceedsAccess and intersectAccess enforce monotonic privilege ceilings', () => {
+  const writer = { profile: 'workspace-write', shell: true, escape: 'ask', planningRoots: [] };
+  const planner = { profile: 'planner', shell: true, escape: 'deny', planningRoots: ['docs/superpowers/plans', 'docs/superpowers/specs'] };
+  const narrowPlanner = { profile: 'planner', shell: true, escape: 'deny', planningRoots: ['docs/superpowers/plans'] };
+  const reader = { profile: 'read-only', shell: true, escape: 'deny', planningRoots: [] };
+  const testEng = { profile: 'read-only', shell: true, escape: 'ask', planningRoots: [] };
+
+  assert.equal(exceedsAccess(writer, planner), true);
+  assert.equal(exceedsAccess(writer, reader), true);
+  assert.equal(exceedsAccess(planner, reader), true);
+  assert.equal(exceedsAccess(testEng, planner), true);
+  assert.equal(exceedsAccess(reader, planner), false);
+  assert.equal(exceedsAccess(narrowPlanner, planner), false);
+  assert.equal(exceedsAccess(planner, narrowPlanner), true);
+
+  assert.deepEqual(intersectAccess(writer, planner), planner);
+  assert.deepEqual(intersectAccess(writer, reader), reader);
+  assert.deepEqual(intersectAccess(testEng, planner), { profile: 'read-only', shell: true, escape: 'deny', planningRoots: [] });
+  assert.deepEqual(intersectAccess(planner, narrowPlanner), narrowPlanner);
 });

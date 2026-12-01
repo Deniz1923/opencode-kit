@@ -122,3 +122,52 @@ test('migration allows sandbox_job globally and mirrors shell denial onto sandbo
   assert.ok(c.permissions.some(r => r.action === 'sandbox_job' && r.resource === '*' && r.effect === 'allow'));
   assert.ok(c.agents['strict/reviewer'].permissions.some(r => r.action === 'sandbox_job' && r.resource === '*' && r.effect === 'deny'));
 });
+
+test('non-workspace-write agents deny execute and worktree creation, and read-only subagents deny subagent', () => {
+  const c = migrateConfig({
+    agents: {
+      plan: { mode: 'primary' },
+      explore: { mode: 'subagent' },
+      debugger: { mode: 'subagent' },
+      build: { mode: 'primary' },
+    },
+  }, opts);
+  for (const id of ['plan', 'explore', 'debugger']) {
+    for (const action of ['execute', 'opencode_worktree_create', 'opencode_worktree_remove']) {
+      assert.ok(c.agents[id].permissions.some(r => r.action === action && r.resource === '*' && r.effect === 'deny'), `${id} missing ${action} deny`);
+    }
+  }
+  assert.ok(c.agents.explore.permissions.some(r => r.action === 'subagent' && r.resource === '*' && r.effect === 'deny'));
+  assert.ok(c.agents.explore.permissions.some(r => r.action === 'question' && r.resource === '*' && r.effect === 'deny'));
+  assert.ok(c.agents.explore.permissions.some(r => r.action === 'workspace_approve' && r.resource === '*' && r.effect === 'deny'));
+  assert.ok(!c.agents.explore.permissions.some(r => ['webfetch', 'websearch', 'skill'].includes(r.action) && r.effect === 'deny'));
+  assert.ok(!c.agents.plan.permissions.some(r => r.action === 'subagent' && r.effect === 'deny'));
+  assert.ok(!c.agents.build.permissions?.some(r => r.action === 'execute' && r.effect === 'deny'));
+  for (const action of ['automation_*', 'generate_image', 'generate_video']) {
+    assert.ok(c.permissions.some(r => r.action === action && r.resource === '*' && r.effect === 'deny'), `missing global ${action} deny`);
+  }
+  const workerPolicy = defaultPolicy({ worker: { mode: 'primary' } });
+  assert.deepEqual(workerPolicy.agents.worker, { profile: 'workspace-write', shell: true, escape: 'deny', planningRoots: [] });
+});
+
+test('explicit escape and planning-root overrides are honored without split-brain or downgrade', () => {
+  const base = {
+    agents: {
+      debugger: { mode: 'subagent' },
+      plan: {
+        mode: 'primary',
+        permissions: [
+          { action: 'edit', resource: '*', effect: 'deny' },
+          { action: 'edit', resource: 'docs/superpowers/plans/**', effect: 'allow' },
+        ],
+      },
+    },
+  };
+  const policy = defaultPolicy(base.agents, { overrides: { debugger: { escape: 'ask' }, plan: { planningRoots: ['docs/designs'] } } });
+  assert.equal(policy.agents.debugger.escape, 'ask');
+  assert.equal(policy.agents.plan.profile, 'planner');
+  assert.deepEqual(policy.agents.plan.planningRoots, ['docs/designs']);
+  const c = migrateConfig(base, { ...opts, accessPolicy: policy });
+  assert.ok(!c.agents.debugger.permissions.some(r => r.action === 'shell_unsandboxed' && r.effect === 'deny'));
+  assert.ok(c.agents.plan.permissions.some(r => r.action === 'edit' && r.resource === 'docs/designs/**' && r.effect === 'allow'));
+});

@@ -5,6 +5,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { createPlugin } from '../index.js';
 import { policyPaths } from '../policy.mjs';
+import { workspaceStore } from '../workspaces.mjs';
 
 function host(t, { deny = false, nativeTemp = false } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'oc-plugin-test-'));
@@ -342,10 +343,12 @@ test('native reads and searches cannot expose protected data through relative pa
     ['read', ['alias/fake-history'], {}],
     ['grep', ['SYNTHETIC'], {path:'alias'}],
     ['grep', ['SYNTHETIC'], {path:h.root}],
+    ['grep', ['SYNTHETIC'], {path:h.workspace}],
   ]) {
     const e = {action, resources, metadata, effect:'allow', agent:'build', sessionID:'ses_test'};
     await h.hooks.get('evaluate')(e); assert.equal(e.effect, 'deny', action);
   }
+  fs.unlinkSync(path.join(h.workspace, 'alias'));
   const e = {action:'grep', resources:['source'], metadata:{path:h.workspace}, effect:'allow', agent:'build', sessionID:'ses_test'};
   await h.hooks.get('evaluate')(e); assert.equal(e.effect, 'allow');
 });
@@ -548,10 +551,18 @@ test('read-only specialist subagents omit todo schemas while keeping skill on-de
 
   const exploreEvent = {
     sessionID: 'ses_test', agent: 'explore', system: [],
-    tools: { read: {}, edit: {}, write: {}, todowrite: {}, todoread: {}, skill: {}, subagent: {}, sandbox_shell: {}, shell_unsandboxed: {} },
+    tools: { read: {}, edit: {}, write: {}, todowrite: {}, todoread: {}, question: {}, workspace_approve: {}, webfetch: {}, websearch: {}, skill: {}, subagent: {}, sandbox_shell: {}, shell_unsandboxed: {}, automation_create: {}, generate_image: {} },
   };
   await h.hooks.get('session:context')(exploreEvent);
-  assert.deepEqual(Object.keys(exploreEvent.tools).sort(), ['read', 'sandbox_shell', 'skill']);
+  assert.deepEqual(Object.keys(exploreEvent.tools).sort(), ['automation_create', 'generate_image', 'read', 'sandbox_shell', 'skill', 'webfetch', 'websearch']);
+
+  h.ctx.agent.get = async () => ({ data: { mode: 'subagent', permissions: [{ action: 'automation_*', resource: '*', effect: 'deny' }, { action: 'generate_image', resource: '*', effect: 'deny' }] } });
+  const trimmedHostEvent = {
+    sessionID: 'ses_test', agent: 'explore', system: [],
+    tools: { read: {}, automation_create: {}, automation_list: {}, generate_image: {}, webfetch: {}, websearch: {}, skill: {}, question: {}, workspace_approve: {} },
+  };
+  await h.hooks.get('session:context')(trimmedHostEvent);
+  assert.deepEqual(Object.keys(trimmedHostEvent.tools).sort(), ['read', 'skill', 'webfetch', 'websearch']);
 
   const buildEvent = {
     sessionID: 'ses_test', agent: 'build', system: [],
@@ -561,7 +572,7 @@ test('read-only specialist subagents omit todo schemas while keeping skill on-de
   assert.ok('todowrite' in buildEvent.tools && 'subagent' in buildEvent.tools && 'skill' in buildEvent.tools);
 });
 
-test('session:context reminds the model about active or uninspected background jobs and clears after wait', async t => {
+test('session:context reminds the model about active or uninspected background jobs in messages without mutating system and clears after wait', async t => {
   const h = host(t);
   const teardown = await h.plugin.setup(h.ctx);
   t.after(() => teardown?.());
@@ -570,18 +581,113 @@ test('session:context reminds the model about active or uninspected background j
   assert.equal(started.metadata.status, 'running');
   const jobId = started.metadata.job_id;
 
-  const ctxRunning = { sessionID: 'ses_test', agent: 'build', system: [], messages: [], tools: {} };
+  const ctxImmediateTool = {
+    sessionID: 'ses_test', agent: 'build', system: [],
+    messages: [{ role: 'tool', content: [{ type: 'text', text: `Job ${jobId} started in background.` }] }],
+    tools: {},
+  };
+  await h.hooks.get('session:context')(ctxImmediateTool);
+  assert.equal(ctxImmediateTool.system.length, 0);
+  assert.equal(ctxImmediateTool.messages.length, 1);
+
+  const ctxRunning = { sessionID: 'ses_test', agent: 'build', system: [], messages: [{ role: 'user', content: [{ type: 'text', text: 'Next step' }] }], tools: {} };
   await h.hooks.get('session:context')(ctxRunning);
-  const runningNote = ctxRunning.system.map(p => p.text).join('\n');
+  assert.equal(ctxRunning.system.length, 0);
+  const runningNote = ctxRunning.messages.map(m => m.content.map(p => p.text).join('\n')).join('\n');
   assert.match(runningNote, /Active sandbox jobs for this session/);
   assert.match(runningNote, new RegExp(jobId));
   assert.match(runningNote, /running/);
+  assert.doesNotMatch(runningNote, /\d+ms/);
 
   await h.tools.get('sandbox_job').execute({ action: 'wait', job_id: jobId, wait_ms: 5000 }, h.toolCtx);
 
-  const ctxAfterWait = { sessionID: 'ses_test', agent: 'build', system: [], messages: [], tools: {} };
+  const ctxAfterWait = { sessionID: 'ses_test', agent: 'build', system: [], messages: [{ role: 'user', content: [{ type: 'text', text: 'Done' }] }], tools: {} };
   await h.hooks.get('session:context')(ctxAfterWait);
-  assert.doesNotMatch(ctxAfterWait.system.map(p => p.text).join('\n'), /Active sandbox jobs for this session/);
+  assert.equal(ctxAfterWait.system.length, 0);
+  assert.doesNotMatch(JSON.stringify(ctxAfterWait.messages), /Active sandbox jobs for this session/);
+});
+
+test('plugin enforces monotonic child ceilings, denies subagent escalation, and blocks non-writer Code Mode/worktree tools', async t => {
+  const h = host(t);
+  h.ctx.agent.get = async () => ({ mode: 'primary', permissions: [] });
+  const teardown = await h.plugin.setup(h.ctx);
+  t.after(() => teardown?.());
+
+  const planTools = { read: {}, edit: {}, write: {}, execute: {}, opencode_worktree_create: {}, opencode_worktree_remove: {}, subagent: {}, sandbox_shell: {} };
+  await h.hooks.get('session:context')({ sessionID: 'ses_plan', agent: 'plan', system: [], messages: [], tools: planTools });
+  assert.equal('execute' in planTools, false);
+  assert.equal('opencode_worktree_create' in planTools, false);
+  assert.equal('opencode_worktree_remove' in planTools, false);
+  assert.equal('subagent' in planTools, true);
+
+  for (const [action, resources] of [['execute', ['*']], ['opencode_worktree_create', ['wt']], ['subagent', ['build']]]) {
+    const ev = { action, effect: 'allow', agent: 'plan', sessionID: 'ses_plan', resources };
+    await h.hooks.get('evaluate')(ev);
+    assert.equal(ev.effect, 'deny', `${action} should be denied for plan`);
+  }
+  const toExplore = { action: 'subagent', effect: 'allow', agent: 'plan', sessionID: 'ses_plan', resources: ['explore'] };
+  await h.hooks.get('evaluate')(toExplore);
+  assert.equal(toExplore.effect, 'allow');
+
+  // Even if a child session is opened with agent='build', it inherits plan's ceiling!
+  h.ctx.session.get = async ({ sessionID } = {}) => sessionID === 'ses_plan'
+    ? { id: 'ses_plan', agent: 'plan', location: { directory: h.workspace } }
+    : { id: 'ses_child_esc', parentID: 'ses_plan', location: { directory: h.workspace } };
+  await h.hooks.get('session:context')({ sessionID: 'ses_child_esc', agent: 'build', system: [], messages: [], tools: {} });
+  const childEdit = { action: 'edit', effect: 'allow', agent: 'build', sessionID: 'ses_child_esc', resources: ['src/app.js'] };
+  await h.hooks.get('evaluate')(childEdit);
+  assert.equal(childEdit.effect, 'deny');
+});
+
+test('grep blocks subdir symlinks into private paths and direct .env files, while .env.example stays allowed', async t => {
+  const h = host(t);
+  const teardown = await h.plugin.setup(h.ctx);
+  t.after(() => teardown?.());
+  fs.writeFileSync(path.join(h.workspace, '.env'), 'SECRET=1');
+  fs.writeFileSync(path.join(h.workspace, '.env.example'), 'PUBLIC=1');
+  fs.mkdirSync(path.join(h.workspace, 'nested'));
+  fs.symlinkSync(path.dirname(h.policyFile), path.join(h.workspace, 'nested/priv'));
+
+  const directEnv = { action: 'grep', effect: 'allow', agent: 'build', sessionID: 'ses_test', resources: ['SECRET'], metadata: { path: path.join(h.workspace, '.env') } };
+  await h.hooks.get('evaluate')(directEnv);
+  assert.equal(directEnv.effect, 'deny');
+
+  const nestedSym = { action: 'grep', effect: 'allow', agent: 'build', sessionID: 'ses_test', resources: ['x'], metadata: { path: h.workspace } };
+  await h.hooks.get('evaluate')(nestedSym);
+  assert.equal(nestedSym.effect, 'deny');
+
+  const exampleEnv = { action: 'grep', effect: 'allow', agent: 'build', sessionID: 'ses_test', resources: ['PUBLIC'], metadata: { path: path.join(h.workspace, '.env.example') } };
+  await h.hooks.get('evaluate')(exampleEnv);
+  assert.equal(exampleEnv.effect, 'allow');
+});
+
+test('workspace_approve rejects private paths before prompting; sandbox_shell enforces 1..1800000ms timeout', async t => {
+  const h = host(t);
+  const teardown = await h.plugin.setup(h.ctx);
+  t.after(() => teardown?.());
+  const privDir = path.join(h.root, 'xdg-ssh');
+  const prevHome = process.env.HOME;
+  const fakeSsh = path.join(os.homedir(), '.ssh');
+  if (fs.existsSync(fakeSsh)) {
+    await assert.rejects(h.tools.get('workspace_approve').execute({ directory: fakeSsh }, h.toolCtx), /unsafe/i);
+    assert.equal(h.requests.length, 0);
+  }
+  await assert.rejects(h.tools.get('workspace_approve').execute({ directory: path.dirname(h.policyFile) }, h.toolCtx), /unsafe/i);
+  assert.equal(h.requests.length, 0);
+  await assert.rejects(h.tools.get('sandbox_shell').execute({ command: 'true', timeout: 0 }, h.toolCtx), /Timeout/);
+  await assert.rejects(h.tools.get('sandbox_shell').execute({ command: 'true', timeout: 1800001 }, h.toolCtx), /Timeout/);
+});
+
+test('workspaceStore recovers dead-PID lock and session.deleted removes approval record', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'oc-ws-store-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const store = workspaceStore(dir);
+  store.seed('ses_lock', ['/work/a']);
+  fs.writeFileSync(path.join(dir, 'ses_lock.json.lock'), JSON.stringify({ pid: 99999999, createdAt: 1 }), { mode: 0o600 });
+  await store.approve('ses_lock', '/work/b');
+  assert.deepEqual(store.read('ses_lock'), ['/work/a', '/work/b']);
+  store.remove('ses_lock');
+  assert.equal(store.read('ses_lock'), undefined);
 });
 
 test('plugin removes private-path skills in skill.transform and gives non-retrying guidance on ~/.claude/skills reads', async t => {

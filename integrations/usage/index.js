@@ -13,7 +13,10 @@ export function createUsagePlugin(){return {
    known.add(id);if(known.size>1000)known.delete(known.values().next().value);
   }
   // Metrics must not change inference decisions, results, retry policy or permissions.
-  const observe=fn=>async e=>{try{await metadata(e.sessionID);fn(e);}catch{collector.connected=false;}};
+  const observe=fn=>async e=>{
+   try{await metadata(e.sessionID);}catch{ /* Transient metadata lookup failure must not permanently mark stream disconnected. */ }
+   try{fn(e);}catch{ /* Telemetry must not break host hooks. */ }
+  };
   await ctx.session.hook('model.request',observe(e=>collector.modelRequest(e)));
   await ctx.session.hook('http.request',observe(e=>collector.httpRequest(e)));
   await ctx.session.hook('retry',observe(e=>collector.retry(e)));

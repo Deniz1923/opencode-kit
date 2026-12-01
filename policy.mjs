@@ -7,6 +7,7 @@ export const PLANNING_ROOTS = ['docs/superpowers/specs', 'docs/superpowers/plans
 export const GIT_RESERVED = new Set(['.git']);
 export const CONFIG_RESERVED = new Set(['.opencode', '.agents', '.claude', '.mcp.json', 'opencode.json', 'opencode.jsonc']);
 const modes = new Set(['read-only', 'planner', 'workspace-write']);
+const PROFILE_RANK = { 'read-only': 0, planner: 1, 'workspace-write': 2 };
 const reserved = new Set([...GIT_RESERVED, ...CONFIG_RESERVED]);
 export function inside(child, parent) {
   const rel = path.relative(parent, child);
@@ -18,18 +19,53 @@ export function planningRoot(value) {
   }
   return value;
 }
+export function validateAccess(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw) || !modes.has(raw.profile)) throw new Error('Invalid agent access policy');
+  if (raw.escape !== undefined && !['ask', 'deny'].includes(raw.escape)) throw new Error('Invalid escape policy');
+  if (raw.shell !== undefined && typeof raw.shell !== 'boolean') throw new Error('Invalid shell policy');
+  const roots = raw.profile === 'planner' ? (raw.planningRoots ?? PLANNING_ROOTS) : [];
+  if (!Array.isArray(roots)) throw new Error('Invalid planning roots');
+  return { profile: raw.profile, shell: raw.shell ?? true, escape: raw.escape ?? 'deny', planningRoots: roots.map(planningRoot) };
+}
+export function exceedsAccess(target, ceiling) {
+  if (!ceiling) return false;
+  if (PROFILE_RANK[target.profile] > PROFILE_RANK[ceiling.profile]) return true;
+  if (Boolean(target.shell) && !ceiling.shell) return true;
+  if (target.escape === 'ask' && ceiling.escape !== 'ask') return true;
+  if (target.profile === 'planner' && ceiling.profile === 'planner') {
+    const cover = (r, list) => list.some(c => inside(path.posix.join('/', r), path.posix.join('/', c)));
+    if ((target.planningRoots ?? []).some(r => !cover(r, ceiling.planningRoots ?? []))) return true;
+  }
+  return false;
+}
+export function intersectAccess(base, ceiling) {
+  if (!ceiling) return base;
+  const rank = Math.min(PROFILE_RANK[base.profile], PROFILE_RANK[ceiling.profile]);
+  const profile = rank === 2 ? 'workspace-write' : rank === 1 ? 'planner' : 'read-only';
+  const shell = Boolean(base.shell && ceiling.shell);
+  const escape = base.escape === 'ask' && ceiling.escape === 'ask' ? 'ask' : 'deny';
+  let planningRoots = [];
+  if (profile === 'planner') {
+    if (base.profile === 'planner' && ceiling.profile === 'planner') {
+      const cover = (r, list) => list.some(c => inside(path.posix.join('/', r), path.posix.join('/', c)));
+      const a = (base.planningRoots ?? []).filter(r => cover(r, ceiling.planningRoots ?? []));
+      const b = (ceiling.planningRoots ?? []).filter(r => cover(r, base.planningRoots ?? []));
+      planningRoots = [...new Set([...a, ...b])];
+    } else {
+      planningRoots = [...(base.profile === 'planner' ? base.planningRoots : ceiling.planningRoots ?? [])];
+    }
+  }
+  return { profile, shell, escape, planningRoots };
+}
 export function validatePolicy(input) {
   if (input?.schemaVersion !== 1 || !input.agents || Array.isArray(input.agents)) throw new Error('Invalid kit policy schema');
   const scratchRoot = input.scratchRoot ?? '/tmp/opencode/sandbox';
   if (!path.isAbsolute(scratchRoot) || /[\0\r\n]/.test(scratchRoot) || ['/', os.homedir(), '/tmp', '/run'].includes(path.resolve(scratchRoot))) throw new Error('Invalid policy scratch root');
   const agents = Object.create(null);
   for (const [id, raw] of Object.entries(input.agents)) {
-    if (!/^[\w.-]+(?:\/[\w.-]+)*$/.test(id) || !modes.has(raw?.profile)) throw new Error('Invalid agent policy: ' + id);
-    if (raw.escape !== undefined && !['ask', 'deny'].includes(raw.escape)) throw new Error('Invalid escape policy');
-    if (raw.shell !== undefined && typeof raw.shell !== 'boolean') throw new Error('Invalid shell policy');
-    const roots = raw.profile === 'planner' ? (raw.planningRoots ?? PLANNING_ROOTS) : [];
-    if (!Array.isArray(roots)) throw new Error('Invalid planning roots');
-    agents[id] = { profile: raw.profile, shell: raw.shell ?? true, escape: raw.escape ?? 'deny', planningRoots: roots.map(planningRoot) };
+    if (!/^[\w.-]+(?:\/[\w.-]+)*$/.test(id)) throw new Error('Invalid agent policy: ' + id);
+    try { agents[id] = validateAccess(raw); }
+    catch (error) { throw error.message === 'Invalid agent access policy' ? new Error('Invalid agent policy: ' + id) : error; }
   }
   return { schemaVersion: 1, scratchRoot: path.resolve(scratchRoot), agents };
 }

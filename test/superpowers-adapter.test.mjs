@@ -30,13 +30,16 @@ test('upstream producer leaves Chat content and compaction checkpoints untouched
 test('Build and Plan still receive the Superpowers bootstrap with sandbox-accurate V2 tool mapping', async () => {
   const h=context(); await adapter.setup(h.ctx);
   for (const agent of ['build','plan']) {
-    const e={sessionID:'ses_fixture',agent,messages:[{role:'user',content:[{type:'text',text:'Original request'}]}],tools:{sandbox_shell:{},todowrite:{}}};
+    const tools = agent === 'build' ? {sandbox_shell:{},shell_unsandboxed:{},todowrite:{}} : {sandbox_shell:{},todowrite:{}};
+    const e={sessionID:'ses_fixture',agent,messages:[{role:'user',content:[{type:'text',text:'Original request'}]}],tools};
     await h.hooks.get('context')(e);
     const injected = e.messages[0].content[0].text;
     assert.match(injected,/You have superpowers/);
     assert.match(injected,/sandbox_shell/);
     assert.match(injected,/sandbox_job/);
     assert.match(injected,/todowrite/);
+    if (agent === 'build') assert.match(injected,/shell_unsandboxed/);
+    else assert.doesNotMatch(injected,/shell_unsandboxed/);
     assert.doesNotMatch(injected,/OpenCode v2 has no todo tool/);
     assert.doesNotMatch(injected,/Run shell commands → `shell`/);
     assert.equal(e.messages[0].content.at(-1).text,'Original request');
@@ -44,11 +47,11 @@ test('Build and Plan still receive the Superpowers bootstrap with sandbox-accura
   assert.equal(h.reads(),0);
 });
 
-test('Build opting into proportional workflow keeps skills without the automatic dispatcher', async () => {
+test('Build and Worker opting into proportional workflow keep skills without the automatic dispatcher', async () => {
   const h = context();
   h.ctx.agent.get = async () => ({ data: { system: 'Use a workflow proportional to the task.', permissions: [] } });
   await adapter.setup(h.ctx);
-  for (const agent of ['build', 'team/build']) {
+  for (const agent of ['build', 'team/build', 'worker', 'deniz/worker']) {
     for (const messages of [
       [{ role: 'user', content: [{ type: 'text', text: 'Fix the typo.' }, { type: 'image', image: 'fixture' }] }],
       [{ role: 'assistant', content: [{ type: 'text', text: 'Opaque checkpoint' }] }],

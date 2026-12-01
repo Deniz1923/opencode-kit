@@ -79,6 +79,10 @@ in an ordinary message does not trigger the handoff guidance.
 | Live rollout of a56439e (2026-11-29) | `node cli.mjs update --apply --restart` installed runtime `426cdbce803e912a4fe3` (previously `ea5db9d421dd871b7628`; config backup under `~/.config/opencode-kit/backups/2026-11-29T02-15-22-642Z-*`). Doctor passed, and a real HY4 Flash Free Build agent compiled and ran a fresh Rust project with plain `cargo` in the sandbox. |
 | Local `npm test` on that commit | 159/160 passed. The packaged-install test fails locally with npm `ENOTCACHED` for `jsonc-parser` because it installs with `--offline` and the npm cache lacks that package; it fails identically without the change. Run `npm cache add jsonc-parser` (or populate the cache) before relying on that test locally. |
 | Deniz's live rollout | Backed up the managed configuration, updated the existing Build workflow paragraphs and installed the matching runtime. Started the stopped service and verified the loaded Build prompt, plugin, and a passing sandbox doctor. |
+| OpenCode 2.4.3 + full review fixes (2026-12-01) | `npm test` passed 173/173 (including packaged install + `doctor --full` with a populated `/tmp` npm cache), `npm run test:opencode` passed 56/56 on OpenCode 2.4.3, and `npm run test:usage-ui` passed (`PASS actual OpenCode TUI`). |
+| Live rollout on OpenCode 2.4.3 (2026-12-01) | Added `worker` (`workspace-write`, `escape: deny`, hidden primary), global `automation_*`/`generate_*` denials, and read-only subagent `question`/`workspace_approve` trimming; `node cli.mjs update --apply --restart` installed runtime `c5bf168ab2df09e6ea3f` (backup under `~/.config/opencode-kit/backups/2026-12-01T12-40-45-554Z-2a7882f9-9616-41a7-869f-08ccb1759aa0`). `node cli.mjs doctor` passed all 9 checks on OpenCode 2.4.3 and bubblewrap 0.13.1. |
+| Real HY4 Flash Free background-job cache check (2026-12-01) | Disposable `--standalone --archived` `build` run on `opencode/hy4-flash-free` started a background `sandbox_shell` command and waited via `sandbox_job` (`exit_code: 0`, `START\nDONE`); Step 2 prompt cache hit improved from `cache.read: 1,024 / input: 8,884` before the fix to `cache.read: 9,216 / input: 719` after moving job reminders out of `event.system`. |
+| Real HY4 Flash Free `worker` smoke test (2026-12-01) | Disposable `--standalone --archived --title "worker-smoke" --agent worker` run on `opencode/hy4-flash-free` solved the `bug` eval (`PASS bug`); Step 1 cold-start input dropped to `3,797` uncached + `1,024` cached (`4,821` total vs `9,648` on `build`), with no extra title call. |
 
 The local scripted suite uses no provider quota. The two HY4 runs used fresh
 disposable sessions. They measure the handoff behavior only.
@@ -94,11 +98,7 @@ in `cli.mjs`, record the result in the verification table, then run
 
 ## Next harness work
 
-1. Give long sandboxed commands a job handle with status, cancellation, bounded
-   output, and access to the full log. Today a shell call waits for the process
-   and a second call can hit the same-workspace lock. Keep existing permissions
-   and containment when changing the job lifecycle.
-2. Use the [six existing coding evaluations](../evals/README.md) to measure the
+1. Use the [six existing coding evaluations](../evals/README.md) to measure the
    same model and effort across harness changes. Record completion, elapsed
    time, uncached input, retries, and approval count. Include compaction and
    delegation failure cases when comparing long-session behavior.

@@ -9,7 +9,7 @@ as described in the README; its answer style, model and practical tools are kept
 ## Components
 
 - The sandbox implementation and generated permission policies live in this repo.
-- `packs/deniz-agents/` contains Build, Chat, Plan, Explore, Code Reviewer,
+- `packs/deniz-agents/` contains Build, Worker, Chat, Plan, Explore, Code Reviewer,
   Debugger and Test Engineer prompts, descriptions and access declarations.
 - Optional workflow preferences enable todos and control delegation depth.
 - `examples/deniz-preferences.jsonc` records manual sharing, todo enabled,
@@ -62,6 +62,7 @@ node cli.mjs add agents github:AUTHOR/REPOSITORY#TAG
 | Role | Project access | Host escape |
 | --- | --- | --- |
 | Build / General / Chat | Workspace write | Always asks |
+| Worker (hidden headless worker) | Workspace write | Denied |
 | Plan | Specs/plans folders plus scratch | Denied |
 | Explore / Reviewer / Debugger | Read-only; scratch allowed | Denied |
 | Test Engineer | Read-only; scratch allowed | Always asks |

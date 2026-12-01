@@ -7,6 +7,10 @@ const proportionalWorkflow = 'Use a workflow proportional to the task.';
 
 function adaptToolMapping(event) {
   const hasTodo = !event.tools || 'todowrite' in event.tools;
+  const hasEscape = !event.tools || 'shell_unsandboxed' in event.tools;
+  const shellMapping = hasEscape
+    ? '- Run shell commands → `sandbox_shell` (`command`, `workdir`, `timeout`, `background`) and monitor background jobs with `sandbox_job`; use `shell_unsandboxed` only with user approval when a sandbox boundary blocks required access'
+    : '- Run shell commands → `sandbox_shell` (`command`, `workdir`, `timeout`, `background`) and monitor background jobs with `sandbox_job`';
   for (const message of event.messages ?? []) {
     if (message.role !== 'user' || !Array.isArray(message.content)) continue;
     for (const part of message.content) {
@@ -14,7 +18,7 @@ function adaptToolMapping(event) {
       let text = part.text
         .replace(
           '- Run shell commands → `shell` (`command`, `workdir`, `timeout`, `background`)',
-          '- Run shell commands → `sandbox_shell` (`command`, `workdir`, `timeout`, `background`) and monitor background jobs with `sandbox_job`; use `shell_unsandboxed` only with user approval when a sandbox boundary blocks required access',
+          shellMapping,
         )
         .replace('and `shell` for deletion', 'and `sandbox_shell` for deletion');
       if (hasTodo) {
@@ -32,6 +36,14 @@ export function createSuperpowersAdapter(plugin) {
   return {
     ...plugin,
     async setup(ctx) {
+      const childSessions = new Map();
+      const cacheChild = (sessionID, isChild) => {
+        if (childSessions.size >= 512) {
+          let drop = 128;
+          for (const k of childSessions.keys()) { if (drop-- <= 0) break; childSessions.delete(k); }
+        }
+        childSessions.set(sessionID, isChild);
+      };
       const session = new Proxy(ctx.session, {
         get(target, key) {
           if (key === 'hook') return (name, callback, ...options) => target.hook(name,
@@ -45,12 +57,21 @@ export function createSuperpowersAdapter(plugin) {
               // skip the automatic startup dispatcher while keeping skills on-demand.
               if (agentMeta?.mode === 'subagent') return;
               if (event.sessionID && typeof ctx.session?.get === 'function') {
-                try {
-                  const current = await ctx.session.get({ sessionID: event.sessionID });
-                  if ((current?.data ?? current)?.parentID) return;
-                } catch { /* Ignore if session lookup is unavailable. */ }
+                if (childSessions.has(event.sessionID)) {
+                  if (childSessions.get(event.sessionID)) return;
+                } else {
+                  try {
+                    const current = await ctx.session.get({ sessionID: event.sessionID });
+                    const record = current?.data ?? current;
+                    if (record && typeof record === 'object') {
+                      const isChild = Boolean(record.parentID);
+                      cacheChild(event.sessionID, isChild);
+                      if (isChild) return;
+                    }
+                  } catch { /* Ignore if session lookup is unavailable. */ }
+                }
               }
-              if (event.agent?.split('/').at(-1) === 'build') {
+              if (['build', 'worker'].includes(event.agent?.split('/').at(-1))) {
                 const system = agentMeta?.system;
                 if (typeof system === 'string' && system.split('\n').some(line => line.trim() === proportionalWorkflow)) return;
               }

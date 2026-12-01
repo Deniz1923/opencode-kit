@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { runSandbox, runProcess, inside, activePlaceholders } from './sandbox.mjs';
 import { createJobManager } from './jobs.mjs';
-import { loadPolicy, agentAccess, canEdit, isProjectConfigEdit, canonicalTarget, scratchPath, policyPaths, privatePaths } from './policy.mjs';
+import { loadPolicy, agentAccess, canEdit, isProjectConfigEdit, canonicalTarget, scratchPath, policyPaths, privatePaths, exceedsAccess, intersectAccess } from './policy.mjs';
 import { deniedAction, workflowPermissions } from './workflow-policy.mjs';
 import { workspaceStore } from './workspaces.mjs';
 
@@ -12,7 +12,7 @@ const baseShellSchema = {
   properties: {
     command: { type: 'string', description: 'The shell command to execute.' },
     workdir: { type: 'string', description: 'Directory inside an approved workspace; defaults to the session directory.' },
-    timeout: { type: 'integer', minimum: 0, description: 'Timeout in milliseconds; default 120000 (600000 for background jobs, max 1800000).' },
+    timeout: { type: 'integer', minimum: 1, maximum: 1800000, description: 'Timeout in milliseconds; default 120000 (600000 for background jobs), range 1..1800000.' },
   },
   required: ['command'], additionalProperties: false,
 };
@@ -93,6 +93,54 @@ function source(tool) {
   return { type: 'tool', messageID: tool.messageID, id: tool.id };
 }
 
+function validateTimeout(timeout) {
+  if (timeout !== undefined && (!Number.isSafeInteger(timeout) || timeout < 1 || timeout > 1800000)) {
+    throw new Error('Timeout must be an integer between 1 and 1800000 ms');
+  }
+}
+
+async function containsSensitiveSymlink(rootDir, sensitive, maxEntries = 25000, concurrency = 16) {
+  const rootStat = fs.lstatSync(rootDir, { throwIfNoEntry: false });
+  if (!rootStat?.isDirectory()) return false;
+  const queue = [rootDir];
+  let active = 0, visited = 0, found = false;
+  await new Promise(resolve => {
+    const done = () => { if ((found || (active === 0 && queue.length === 0))) resolve(); };
+    const pump = () => {
+      while (!found && active < concurrency && queue.length > 0 && visited < maxEntries) {
+        const dir = queue.shift();
+        active++;
+        (async () => {
+          let entries;
+          try { entries = await fs.promises.readdir(dir, { withFileTypes: true }); }
+          catch { return; }
+          for (const entry of entries) {
+            if (found || ++visited > maxEntries) break;
+            if (entry.name === '.git') continue;
+            const full = path.join(dir, entry.name);
+            let isLink = entry.isSymbolicLink();
+            if (!isLink && !entry.isFile() && !entry.isDirectory()) {
+              try { isLink = (await fs.promises.lstat(full)).isSymbolicLink(); }
+              catch { continue; }
+            }
+            if (isLink) {
+              try {
+                const resolved = canonicalTarget(full);
+                if (sensitive.some(p => inside(resolved, p) || inside(p, resolved))) { found = true; return; }
+              } catch { found = true; return; }
+            } else if (entry.isDirectory()) {
+              queue.push(full);
+            }
+          }
+        })().finally(() => { active--; if (found || (active === 0 && (queue.length === 0 || visited >= maxEntries))) resolve(); else pump(); });
+      }
+      done();
+    };
+    pump();
+  });
+  return found;
+}
+
 function localTitle(messages) {
   const prefix = 'Here is the first message of the conversation:\n\n<message>\n';
   const suffix = '\n</message>\n\nReply with only the title.';
@@ -123,11 +171,29 @@ export function createPlugin({ policyFile = policyPaths().policy, nativeTempRoot
             const item = await eventIterator.next();
             if (item.done || closed) break;
             const deletedID = item.value?.data?.sessionID;
-            if (typeof deletedID === 'string') await jobs.cleanupSession(deletedID);
+            if (typeof deletedID === 'string') {
+              sessionAgents.delete(deletedID);
+              try { approvals.remove(deletedID); } catch { /* ignore */ }
+              await jobs.cleanupSession(deletedID);
+            }
           }
         };
         void pump().catch(() => {});
       } catch { /* Event subscription unavailable in minimal test hosts. */ }
+    }
+    const sessionAgents = new Map();
+    function rememberAgent(sessionID, agentID) {
+      if (typeof sessionID !== 'string' || typeof agentID !== 'string' || !agentID) return;
+      sessionAgents.delete(sessionID);
+      sessionAgents.set(sessionID, agentID);
+      if (sessionAgents.size > 512) sessionAgents.delete(sessionAgents.keys().next().value);
+    }
+    function sessionAgent(session) {
+      return typeof session?.agent === 'string' ? session.agent : session?.agent?.id;
+    }
+    function effectiveAccess(policy, agentID, scope) {
+      const base = agentAccess(policy, agentID);
+      return scope?.ceiling ? intersectAccess(base, scope.ceiling) : base;
     }
     function isNativeTemp(target) {
       if (!inside(target, nativeTempRoot)) return false;
@@ -140,12 +206,31 @@ export function createPlugin({ policyFile = policyPaths().policy, nativeTempRoot
       const root = fs.realpathSync(ctx.location.project.canonical);
       if (inside(initialDirectory, root) && !inside(os.homedir(), root)) initialWorkspace = root;
     }
-    async function approvedRoots(sessionID, session) {
-      const existing = approvals.read(sessionID);
+    async function approvedRecord(sessionID, session) {
+      const existing = approvals.readRecord(sessionID);
       if (existing) return existing;
-      const inherited = session.parentID ? approvals.read(session.parentID) : undefined;
-      if (session.parentID && !inherited) throw new Error('Parent session workspace approval is unavailable; open the parent session first.');
-      return approvals.seed(sessionID, inherited ?? [initialWorkspace]);
+      const inherited = session?.parentID ? approvals.readRecord(session.parentID) : undefined;
+      if (session?.parentID && !inherited) throw new Error('Parent session workspace approval is unavailable; open the parent session first.');
+      let ceiling = null;
+      if (session?.parentID) {
+        let parentAgent = sessionAgents.get(session.parentID);
+        if (!parentAgent) {
+          try {
+            const parentSession = await ctx.session.get({ sessionID: session.parentID });
+            parentAgent = sessionAgent(parentSession?.data ?? parentSession);
+          } catch { /* ignore */ }
+        }
+        try {
+          const policy = loadPolicy(policyFile);
+          ceiling = parentAgent
+            ? intersectAccess(agentAccess(policy, parentAgent), inherited.ceiling)
+            : inherited.ceiling;
+        } catch {
+          ceiling = inherited.ceiling;
+        }
+      }
+      approvals.seed(sessionID, inherited?.roots ?? [initialWorkspace], ceiling);
+      return approvals.readRecord(sessionID);
     }
     if (typeof ctx.skill?.transform === 'function') {
       try {
@@ -185,7 +270,8 @@ export function createPlugin({ policyFile = policyPaths().policy, nativeTempRoot
     await ctx.session.hook('context', async event => {
       // This runs before the model can call a session-moving host utility.
       const session = event.sessionID ? await ctx.session.get({ sessionID: event.sessionID }) : null;
-      if (event.sessionID) await approvedRoots(event.sessionID, session);
+      const record = event.sessionID ? await approvedRecord(event.sessionID, session) : null;
+      rememberAgent(event.sessionID, event.agent);
       const role = event.agent?.split('/').at(-1);
       if (role === 'build') {
         // Only handle newly delivered OpenCode notices. A user or tool can quote the markup.
@@ -201,22 +287,35 @@ export function createPlugin({ policyFile = policyPaths().policy, nativeTempRoot
         }
         if (guidance.length) event.system.push({ type: 'text', text: 'Subagent handoff: ' + guidance.join(' ') });
       }
-      if (event.sessionID && Array.isArray(event.system)) {
+      if (event.sessionID && Array.isArray(event.messages)) {
         const pendingJobs = jobs.pendingForContext(event.sessionID);
         if (pendingJobs.length) {
-          const lines = pendingJobs.map(j =>
-            `- ${j.job_id} [${j.status}${Number.isInteger(j.exit_code) ? `, exit_code=${j.exit_code}` : ''}, ${j.elapsed_ms}ms] "${j.command}" (log: ${j.log_path})`
-          );
-          event.system.push({
-            type: 'text',
-            text: 'Active sandbox jobs for this session (use sandbox_job to check/wait/cancel; inspect logs with read/grep instead of re-running):\n' + lines.join('\n'),
-          });
+          const lastMsg = event.messages.at(-1);
+          const lastText = lastMsg?.role === 'tool'
+            ? (typeof lastMsg.content === 'string'
+              ? lastMsg.content
+              : Array.isArray(lastMsg.content)
+                ? lastMsg.content.map(p => p?.text ?? '').join('\n')
+                : '')
+            : '';
+          const alreadyInLastTool = lastMsg?.role === 'tool' && pendingJobs.every(j => lastText.includes(j.job_id));
+          if (!alreadyInLastTool) {
+            const lines = pendingJobs.map(j =>
+              `- ${j.job_id} [${j.status}${Number.isInteger(j.exit_code) ? `, exit_code=${j.exit_code}` : ''}] "${j.command}" (log: ${j.log_path})`
+            );
+            const note = 'Active sandbox jobs for this session (use sandbox_job to check/wait/cancel; inspect logs with read/grep instead of re-running):\n' + lines.join('\n');
+            if (lastMsg?.role === 'user' && Array.isArray(lastMsg.content)) {
+              lastMsg.content.push({ type: 'text', text: '\n\n' + note });
+            } else {
+              event.messages.push({ role: 'user', content: [{ type: 'text', text: note }] });
+            }
+          }
         }
       }
       if (event.tools && typeof event.tools === 'object') {
         let access;
         try {
-          access = agentAccess(loadPolicy(policyFile), event.agent);
+          access = effectiveAccess(loadPolicy(policyFile), event.agent, record);
           if (access.escape !== 'ask') delete event.tools.shell_unsandboxed;
           if (!access.shell) {
             delete event.tools.sandbox_shell;
@@ -227,6 +326,12 @@ export function createPlugin({ policyFile = policyPaths().policy, nativeTempRoot
             delete event.tools.write;
             delete event.tools.patch;
           }
+          if (access.profile !== 'workspace-write') {
+            delete event.tools.execute;
+            for (const name of Object.keys(event.tools)) {
+              if (/^opencode[_.]worktree/.test(name)) delete event.tools[name];
+            }
+          }
         } catch { /* Missing policy still fails closed in permission/execute checks. */ }
         let agentMeta;
         try {
@@ -234,6 +339,8 @@ export function createPlugin({ policyFile = policyPaths().policy, nativeTempRoot
           agentMeta = result?.data ?? result;
         } catch { /* Keep available tools if agent metadata lookup fails. */ }
         if (access?.profile === 'read-only' && (agentMeta?.mode === 'subagent' || session?.parentID)) {
+          delete event.tools.question;
+          delete event.tools.workspace_approve;
           for (const name of Object.keys(event.tools)) {
             if (name.startsWith('todo')) delete event.tools[name];
           }
@@ -241,8 +348,12 @@ export function createPlugin({ policyFile = policyPaths().policy, nativeTempRoot
         try {
           const rules = agentMeta?.permissions ?? await workflowPermissions(ctx, event.agent);
           const denied = action => deniedAction(rules, action);
-          for (const name of ['shell', 'sandbox_shell', 'sandbox_job', 'shell_unsandboxed', 'subagent', 'skill']) {
+          for (const name of ['shell', 'sandbox_shell', 'sandbox_job', 'shell_unsandboxed', 'subagent', 'skill', 'execute', 'question', 'workspace_approve', 'generate_image', 'generate_video']) {
             if (name in event.tools && denied(name)) delete event.tools[name];
+          }
+          for (const name of Object.keys(event.tools)) {
+            if (/^opencode[_.]/.test(name) && (denied('execute') || denied(name))) delete event.tools[name];
+            if (name.startsWith('automation_') && (denied(name) || denied('automation_*'))) delete event.tools[name];
           }
           // Newer hosts may advertise a denied tool. Keep authority in permission
           // rules and independently omit unavailable workflows from model context.
@@ -265,11 +376,13 @@ export function createPlugin({ policyFile = policyPaths().policy, nativeTempRoot
         }
         return;
       }
-      if (event.effect === 'deny' || !['read', 'grep', 'glob', 'external_directory', 'edit', 'sandbox_shell', 'sandbox_job', 'shell_unsandboxed'].includes(event.action)) return;
+      if (event.effect === 'deny' || !['read', 'grep', 'glob', 'external_directory', 'edit', 'sandbox_shell', 'sandbox_job', 'shell_unsandboxed', 'subagent', 'execute', 'opencode_worktree_create', 'opencode_worktree_remove'].includes(event.action)) return;
       try {
         const policy = loadPolicy(policyFile);
         const scope = await sessionScope({ sessionID: event.sessionID });
-        const access = agentAccess(policy, event.agent ?? scope.agent);
+        const actingAgent = event.agent ?? scope.agent;
+        rememberAgent(event.sessionID, actingAgent);
+        const access = effectiveAccess(policy, actingAgent, scope);
         const sensitive = [...privatePaths(), path.dirname(policyFile)].map(canonicalTarget);
         if (event.action === 'external_directory') {
           const targets = (event.resources ?? []).map(r => {
@@ -283,6 +396,8 @@ export function createPlugin({ policyFile = policyPaths().policy, nativeTempRoot
           const search = event.action !== 'read';
           const targets = search ? [canonicalTarget(path.resolve(scope.directory, event.metadata?.path ?? '.'))]
             : (event.resources ?? []).map(r => canonicalTarget(path.resolve(scope.directory, r)));
+          const isDirectEnv = event.action === 'grep' && targets.some(target =>
+            /(?:^|\/)\.env(?:\..+)?$/i.test(target) && !/\.env\.example$/i.test(target));
           if (!targets.length || targets.some(target => sensitive.some(p => inside(target, p) || (search && inside(p, target))))) {
             const claudeSkills = canonicalTarget(path.join(os.homedir(), '.claude', 'skills'));
             const isClaudeSkills = targets.length && targets.some(target => inside(target, claudeSkills));
@@ -290,6 +405,12 @@ export function createPlugin({ policyFile = policyPaths().policy, nativeTempRoot
             event.message = isClaudeSkills
               ? '~/.claude is protected and cannot be read. Do not retry reading ~/.claude/skills; use OpenCode’s own skills instead (set OPENCODE_DISABLE_CLAUDE_CODE_SKILLS=1 and restart OpenCode to prevent ~/.claude/skills shadowing).'
               : 'Private credentials, configuration and conversation history are protected. Narrow the search to project source, or use sandbox_shell with its private-data masks.';
+          } else if (isDirectEnv) {
+            event.effect = 'deny';
+            event.message = 'Direct grep on .env files is denied; run scripts or tests inside sandbox_shell when they need project .env values.';
+          } else if (search && await containsSensitiveSymlink(targets[0], sensitive)) {
+            event.effect = 'deny';
+            event.message = 'Search directory contains a symlink into a protected private path. Remove the symlink or narrow the search path.';
           } else if (!search) {
             // Native reads normalize internal paths to relative resources. Check
             // canonical absolute rules too, without recursing on absolute checks.
@@ -298,6 +419,17 @@ export function createPlugin({ policyFile = policyPaths().policy, nativeTempRoot
               sessionID: event.sessionID, agent: event.agent, action: 'read', resources: absolute,
               metadata: event.metadata ?? {}, ...(event.source ? { source: event.source } : {}),
             });
+          }
+        } else if (event.action === 'subagent') {
+          const targets = event.resources ?? [];
+          if (targets.some(target => typeof target === 'string' && exceedsAccess(agentAccess(policy, target), access))) {
+            event.effect = 'deny';
+            event.message = 'Cannot delegate to a more privileged agent from this session.';
+          }
+        } else if (event.action === 'execute' || event.action === 'opencode_worktree_create' || event.action === 'opencode_worktree_remove') {
+          if (access.profile !== 'workspace-write') {
+            event.effect = 'deny';
+            event.message = 'Code Mode and worktree creation are denied for read-only and planner agents.';
           }
         } else if (['sandbox_shell', 'sandbox_job'].includes(event.action) && !access.shell) {
           event.effect = 'deny'; event.message = 'Agent terminal access is denied by kit policy';
@@ -351,8 +483,8 @@ export function createPlugin({ policyFile = policyPaths().policy, nativeTempRoot
     async function sessionScope(tool) {
       const session = await ctx.session.get({ sessionID: tool.sessionID });
       const directory = fs.realpathSync(session.location.directory);
-      const roots = await approvedRoots(tool.sessionID, session);
-      return { directory, roots, agent: typeof session.agent === 'string' ? session.agent : session.agent?.id };
+      const record = await approvedRecord(tool.sessionID, session);
+      return { directory, roots: record.roots, ceiling: record.ceiling, agent: sessionAgent(session) };
     }
     async function assertPermission(action, input, tool, cwd) {
       await ctx.permission.assert({
@@ -374,18 +506,19 @@ export function createPlugin({ policyFile = policyPaths().policy, nativeTempRoot
           const target = fs.realpathSync(requested);
           const roots = approvals.read(tool.sessionID);
           const scratchRoot = canonicalTarget(policy.scratchRoot);
+          const sensitive = [...privatePaths(), path.dirname(policyFile), policyPaths().store].map(canonicalTarget);
           if (!fs.statSync(target).isDirectory() || /[\0\r\n]/.test(target) || inside(os.homedir(), target)
             || ['/', '/tmp', '/run', '/dev', '/dev/shm', '/proc', '/sys'].includes(target)
             || inside(target, scratchRoot)
-            || inside(path.dirname(policyFile), target) || inside(target, path.dirname(policyFile))
-            || inside(policyPaths().store, target) || inside(target, policyPaths().store)) throw new Error('Unsafe additional workspace directory');
+            || (nativeTempRoot && target === canonicalTarget(nativeTempRoot))
+            || sensitive.some(p => inside(target, p) || inside(p, target))) throw new Error('Unsafe additional workspace directory');
           if (!approvals.select(roots, target)) {
             await ctx.permission.assert({
               sessionID: tool.sessionID, agent: tool.agent, action: 'workspace_approve', resources: [target],
               metadata: { sessionID: tool.sessionID, reason: input.reason ?? '', approvedDirectories: roots }, source: source(tool),
             });
             if (fs.realpathSync(requested) !== target) throw new Error('Requested directory changed during approval');
-            approvals.approve(tool.sessionID, target);
+            await approvals.approve(tool.sessionID, target);
           }
           return toolResult({ content: 'Approved workspace directory: ' + target, directories: approvals.read(tool.sessionID) });
         },
@@ -395,10 +528,13 @@ export function createPlugin({ policyFile = policyPaths().policy, nativeTempRoot
         description: 'Execute terminal commands in the trusted workspace using bubblewrap. Workspace and private scratch are writable; host filesystem and Git metadata are read-only. No network, host runtime sockets or GPU devices. Use background: true for long builds, test suites, or dev servers, then monitor with sandbox_job. Truncated output saves the full log in scratch for read/grep. Retry a sandbox restriction using shell_unsandboxed with a reason; the user must approve.',
         input: sandboxShellSchema, options: { codemode: false },
         execute: async (input, tool) => {
-          const policy = loadPolicy(policyFile); const access = agentAccess(policy, tool.agent);
+          const policy = loadPolicy(policyFile);
+          const scope = await sessionScope(tool);
+          const access = effectiveAccess(policy, tool.agent, scope);
           if (!access.shell) throw new Error('Agent terminal access is denied by kit policy');
+          validateTimeout(input.timeout);
           await assertPermission('sandbox_shell', input, tool);
-          const { directory } = await sessionScope(tool);
+          const { directory } = scope;
           try {
             const cwd = fs.realpathSync(path.resolve(directory, input.workdir ?? directory));
             const workspace = approvals.select(approvals.read(tool.sessionID), cwd);
@@ -434,7 +570,9 @@ export function createPlugin({ policyFile = policyPaths().policy, nativeTempRoot
         description: 'Inspect, wait for, list, or cancel background sandbox_shell jobs started in this session.',
         input: jobSchema, options: { codemode: false },
         execute: async (input, tool) => {
-          const policy = loadPolicy(policyFile); const access = agentAccess(policy, tool.agent);
+          const policy = loadPolicy(policyFile);
+          const scope = await sessionScope(tool);
+          const access = effectiveAccess(policy, tool.agent, scope);
           if (!access.shell) throw new Error('Agent terminal access is denied by kit policy');
           await ctx.permission.assert({
             sessionID: tool.sessionID, agent: tool.agent, action: 'sandbox_job',
@@ -459,12 +597,15 @@ export function createPlugin({ policyFile = policyPaths().policy, nativeTempRoot
         description: 'Request approval to execute an exact shell command OUTSIDE the sandbox with full host filesystem, credentials, network and device access. Use only after a sandbox restriction or an explicit user request. For ordinary files in another project directory, prefer workspace_approve and native file tools. Every execution asks; no saved approval is requested.',
         input: escapeSchema, options: { codemode: false },
         execute: async (input, tool) => {
-          if (agentAccess(loadPolicy(policyFile), tool.agent).escape !== 'ask') throw new Error('This agent cannot request a sandbox escape');
-          const { directory } = await sessionScope(tool);
+          const policy = loadPolicy(policyFile);
+          const scope = await sessionScope(tool);
+          if (effectiveAccess(policy, tool.agent, scope).escape !== 'ask') throw new Error('This agent cannot request a sandbox escape');
+          validateTimeout(input.timeout);
+          const { directory } = scope;
           const cwd = fs.realpathSync(path.resolve(directory, input.workdir ?? directory));
           if (!fs.statSync(cwd).isDirectory() || /[\r\n\0]/.test(cwd)) throw new Error('Invalid escape working directory');
           await assertPermission('shell_unsandboxed', input, tool, cwd);
-          if (agentAccess(loadPolicy(policyFile), tool.agent).escape !== 'ask') throw new Error('This agent cannot request a sandbox escape');
+          if (effectiveAccess(loadPolicy(policyFile), tool.agent, scope).escape !== 'ask') throw new Error('This agent cannot request a sandbox escape');
           return toolResult(await runProcess('/bin/bash', ['--noprofile', '--norc', '-c', input.command], {
             cwd, timeout: input.timeout, signal: tool.signal,
           }));

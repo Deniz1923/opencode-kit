@@ -76,9 +76,6 @@ export function migrateConfig(input, { home = os.homedir(), pluginPath = INSTALL
     ]).map(rule => agent.permissions.some(existing => existing.action === rule.action && existing.resource === rule.resource && existing.effect === 'deny') ? { ...rule, effect: 'deny' } : rule);
     agent.permissions = enforce(agent.permissions, adapted);
     delete agent.permission;
-    if (['plan', 'explore', 'code-reviewer', 'debugger'].includes(name)) {
-      agent.permissions = enforce(agent.permissions, [{ action: 'shell_unsandboxed', resource: '*', effect: 'deny' }]);
-    }
     return [name, agent];
   }));
   delete out.agent;
@@ -87,13 +84,27 @@ export function migrateConfig(input, { home = os.homedir(), pluginPath = INSTALL
     if (!out.agents[id] && !['plan', 'explore'].includes(id)) continue;
     const agent = out.agents[id] ?? { permissions: [] };
     const additions = [];
-    if (access.profile !== 'workspace-write' && !explicitlyDenied(agent.permissions, 'edit')) {
-      additions.push({ action: 'edit', resource: '*', effect: 'deny' });
-      for (const root of access.planningRoots) {
-        additions.push({ action: 'edit', resource: root + '/**', effect: 'allow' },
-          { action: 'edit', resource: '**/' + root + '/**', effect: 'allow' });
+    if (access.profile !== 'workspace-write') {
+      if (!explicitlyDenied(agent.permissions, 'edit') || access.profile === 'planner') {
+        additions.push({ action: 'edit', resource: '*', effect: 'deny' });
+        for (const root of access.planningRoots) {
+          additions.push({ action: 'edit', resource: root + '/**', effect: 'allow' },
+            { action: 'edit', resource: '**/' + root + '/**', effect: 'allow' });
+        }
+        additions.push({ action: 'edit', resource: profile.scratchRoot + '/**', effect: 'allow' });
       }
-      additions.push({ action: 'edit', resource: profile.scratchRoot + '/**', effect: 'allow' });
+      additions.push(
+        { action: 'execute', resource: '*', effect: 'deny' },
+        { action: 'opencode_worktree_create', resource: '*', effect: 'deny' },
+        { action: 'opencode_worktree_remove', resource: '*', effect: 'deny' },
+      );
+    }
+    if (access.profile === 'read-only' && agent.mode === 'subagent') {
+      additions.push(
+        { action: 'subagent', resource: '*', effect: 'deny' },
+        { action: 'question', resource: '*', effect: 'deny' },
+        { action: 'workspace_approve', resource: '*', effect: 'deny' },
+      );
     }
     if (!access.shell) {
       additions.push({ action: 'sandbox_shell', resource: '*', effect: 'deny' }, { action: 'sandbox_job', resource: '*', effect: 'deny' });
@@ -110,6 +121,9 @@ export function migrateConfig(input, { home = os.homedir(), pluginPath = INSTALL
     { action: 'external_directory', resource: profile.scratchRoot + '/*', effect: 'allow' },
     { action: 'webfetch', resource: '*', effect: 'allow' },
     { action: 'websearch', resource: '*', effect: 'allow' },
+    { action: 'automation_*', resource: '*', effect: 'deny' },
+    { action: 'generate_image', resource: '*', effect: 'deny' },
+    { action: 'generate_video', resource: '*', effect: 'deny' },
     { action: 'read', resource: '*.env', effect: 'deny' },
     { action: 'read', resource: '*.env.*', effect: 'deny' },
     { action: 'read', resource: '*.env.example', effect: 'allow' },

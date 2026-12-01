@@ -23,7 +23,9 @@ try:
         env=dict(h.host.env,TERM='xterm-256color'),stdin=slave,stdout=slave,stderr=slave,start_new_session=True)
     os.close(slave)
     def screen():
-        return re.sub(r'\x1b\[[0-?]*[ -/]*[@-~]','',raw.decode(errors='replace'))
+        text = re.sub(r'\x1b\[\d*(?:;\d*)*[HfC]', ' ', raw.decode(errors='replace'))
+        text = re.sub(r'\x1b\[[0-?]*[ -/]*[@-~]', '', text)
+        return re.sub(r'[ \t]+', ' ', text)
     def wait_for(text,seconds):
         deadline=time.monotonic()+seconds
         while time.monotonic()<deadline:
@@ -41,6 +43,7 @@ try:
     time.sleep(.3)
     os.write(master,b'\r')
     wait_for('Observed session family',15)
+    wait_for('By agent / model',15)
     assert 'Provider billing: unknown' in screen(), 'Billing provenance missing'
     assert 'By agent / model' in screen(), 'Agent breakdown missing'
     assert 'Usage unavailable' not in screen(), 'Usage RPC failed'

@@ -121,6 +121,6 @@ export function fetchAgentSource(source, cacheRoot) {
   try {
     git(['init', '--quiet']); git(['fetch', '--quiet', '--depth', '1', '--', `https://github.com/${spec.owner}/${spec.repo}.git`, spec.ref]);
     const revision = git(['rev-parse', '--verify', 'FETCH_HEAD']); git(['checkout', '--quiet', '--detach', revision]);
-    return { directory, source, revision, namespace: spec.owner + '-' + spec.repo };
+    return { directory, source, revision, namespace: spec.owner + '-' + spec.repo, cleanup: () => fs.rmSync(directory, { recursive: true, force: true }) };
   } catch (error) { fs.rmSync(directory, { recursive: true, force: true }); throw error; }
 }

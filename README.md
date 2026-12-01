@@ -14,9 +14,9 @@ verification, and next harness work.
 ## Install
 
 The installer targets **Linux x86-64** and requires Git and Node.js 22+.
-The sandbox supports OpenCode **2.1.3, 2.1.4, 2.2.1, 2.2.3, 2.2.4 and 2.3.2**
-with bubblewrap **0.13.1**. The optional usage dashboard supports **2.2.4 and
-2.3.2**. Agent packs and text skills can be installed separately. Preview,
+The sandbox supports OpenCode **2.1.3, 2.1.4, 2.2.1, 2.2.3, 2.2.4, 2.3.2, 2.4.1, 2.4.2 and 2.4.3**
+with bubblewrap **0.13.1**. The optional usage dashboard supports **2.2.4, 2.3.2, 2.4.1, 2.4.2 and
+2.4.3**. Agent packs and text skills can be installed separately. Preview,
 removal and transaction recovery remain available after an OpenCode upgrade.
 
 Clone the repository:
@@ -119,8 +119,12 @@ node cli.mjs init --sandbox --profile team/builder=workspace-write \
 ```
 
 Review the printed profiles. Host escape always requires approval. Defaults are
-writer for Build/General/Chat, planner for Plan, reader for review/exploration.
-The test engineer may request an approved host escape.
+writer (`escape: ask`) for Build/General/Chat, lean headless writer (`escape: deny`)
+for Worker, planner for Plan, reader for review/exploration.
+The test engineer may request an approved host escape. Read-only subagents
+strip `question` and `workspace_approve` while keeping web and `skill` tools,
+and the sandbox configuration hard-denies `automation_*`, `generate_image`, and
+`generate_video` globally.
 
 Each session records its initial workspace independently of its current location.
 On OpenCode 2.3.0, moving through Code Mode can prompt for access to the
@@ -130,7 +134,11 @@ directory. The agent uses `workspace_approve` to request approval for an exact
 additional directory. Rejection grants nothing; approval lasts for that session
 across restarts and retains the agent's existing profile. Plan still writes only
 its planning folders, and readers remain read-only. Subagents inherit their
-parent's approved directories. Commands can select an approved directory through
+parent's approved directories and cannot escalate beyond their parent's access
+ceiling (for example, Plan can delegate to read-only Explore, not to
+workspace-write agents). Read-only and planner roles also deny Code Mode
+`execute` and git worktree creation (`opencode_worktree_*`) in sandbox mode,
+matching agents-only mode. Commands can select an approved directory through
 `workdir`; each invocation is sandboxed within that selected workspace.
 
 Approval records contain only session IDs and directory paths in the private
@@ -153,6 +161,10 @@ When foreground output is truncated, the full combined log (up to 10 MiB) is
 saved under the workspace's private scratch log directory so the agent can
 inspect it with `read` or `grep` instead of re-running the command. Host-side
 coordination leases are PID-tracked and self-recover after process crashes.
+While writable commands or background jobs run, temporary read-only placeholder
+entries for absent reserved config files are held on disk (hidden from
+`git status` inside the sandbox, though visible to `ls`/`find`/snapshots until
+all active jobs finish).
 
 ## Chat without coding overhead
 
@@ -311,7 +323,7 @@ Install the optional dashboard with `node cli.mjs init --usage --apply --restart
 when your current OpenCode work is finished. Open a session and run `/usage-live`.
 It shows observed request tokens, caching, retries, timing, costs and agent/model
 totals using live metadata. Provider billing and missing cache information stay
-unknown. It requires OpenCode 2.2.4 or 2.3.2 and adds no model calls or prompt instructions.
+unknown. It requires OpenCode 2.2.4, 2.3.2, 2.4.1, 2.4.2, or 2.4.3 and adds no model calls or prompt instructions.
 See [usage dashboard](docs/usage-dashboard.md) for controls, installation options
 and the observation window. Your existing `/usage` and `/stats` remain available.
 
@@ -337,14 +349,20 @@ OpenCode itself, native file tools, executable plugins, MCP/LSP servers, web
 tools, and user terminals are outside this shell OS boundary. Native edits use
 application permission checks on canonical targets, including dangling symlinks.
 Native reads also check canonical absolute permissions; searches overlapping
-protected credentials, global config or conversation history are rejected before
+protected credentials, global config, conversation history, or workspace
+subdirectory symlinks pointing into those protected paths are rejected before
 searching. Narrow such searches to source folders, or use the masked sandbox.
 OpenCode data/state, Codex and Claude history, credential directories and kit
-private records are masked using both default and resolved XDG locations.
-Existing plugins retain host authority. Web tools are allowed by default. Project `.env` is readable to shell tests; native `.env` reads are
-denied. This is not a whole-agent sandbox or complete secret vault. Approved
-escapes run with your full user authority. Host processes under your user can
-access scratch; keep secrets out of it.
+private records are masked using both default and resolved XDG locations, and
+skills located inside those protected directories (`~/.claude/skills`,
+`~/.config/opencode/skills`, etc.) are stripped from the skill list so agents do
+not trigger permission failures trying to read them. Existing plugins retain
+host authority. Web tools are allowed by default. Project `.env` is readable to
+`sandbox_shell` scripts and tests; native `.env` reads and direct `grep` targets
+on `.env` files are denied (while `.gitignore` excludes ignored `.env` files
+from repo-wide `grep`). This is not a whole-agent sandbox or complete secret
+vault. Approved escapes run with your full user authority. Host processes under
+your user can access scratch; keep secrets out of it.
 
 Workspace roots, the command's current directory, and existing nested config
 locations have read-only config mounts, including placeholders for absent files.

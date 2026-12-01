@@ -5,7 +5,7 @@ import { planInstall, listInstalled } from './install.mjs';
 import { loadPolicy } from '../policy.mjs';
 import { runSandbox, inspectScratchHealth } from '../sandbox.mjs';
 
-export const TESTED = { opencode: ['2.1.3', '2.1.4', '2.2.1', '2.2.3', '2.2.4', '2.3.2', '2.4.1', '2.4.2'], bwrap: ['0.13.1'] };
+export const TESTED = { opencode: ['2.1.3', '2.1.4', '2.2.1', '2.2.3', '2.2.4', '2.3.2', '2.4.1', '2.4.2', '2.4.3'], bwrap: ['0.13.1'] };
 export const supportedPlatform = (platform = process.platform, arch = process.arch) => platform === 'linux' && arch === 'x64';
 function version(command) {
   const r = spawnSync(command, ['--version'], { encoding: 'utf8', timeout: 5000 });
@@ -20,7 +20,7 @@ export function checkCompatibility() {
   return result;
 }
 export function checkUsageCompatibility() {
-  const tested = ['2.2.4', '2.3.2', '2.4.1', '2.4.2'];
+  const tested = ['2.2.4', '2.3.2', '2.4.1', '2.4.2', '2.4.3'];
   const installed = version('opencode');
   if (!tested.includes(installed)) throw new Error('The usage dashboard requires OpenCode ' + tested.join(' or ') + '; found ' + installed);
   return installed;
@@ -61,7 +61,7 @@ export async function doctor(paths, { execute = true } = {}) {
     || ['1', 'true'].includes(String(process.env.OPENCODE_DISABLE_CLAUDE_CODE ?? '').toLowerCase());
   if (fs.existsSync(claudeSkillsDir)) {
     check('Claude skill isolation', claudeDisabled, claudeDisabled
-      ? 'OPENCODE_DISABLE_CLAUDE_CODE_SKILLS is active (~/.claude/skills excluded)'
+      ? 'OPENCODE_DISABLE_CLAUDE_CODE_SKILLS is active in current shell (~/.claude/skills excluded; ensure the OpenCode service inherits it if managed separately)'
       : '~/.claude/skills exists and can shadow OpenCode skills with sandbox-blocked paths; set OPENCODE_DISABLE_CLAUDE_CODE_SKILLS=1 and restart OpenCode');
   } else {
     check('Claude skill isolation', true, 'no ~/.claude/skills present');

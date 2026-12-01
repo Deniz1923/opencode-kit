@@ -478,3 +478,29 @@ test('Planner holds shared placeholder lease while concurrent writer exits insid
   assert.equal(pr.content, 'planner-ok');
   assert.equal(fs.existsSync(path.join(planDir, 'opencode.json')), false);
 });
+
+test('symlinked non-git reserved config like .claude -> .agents stays protected without breaking sandbox_shell; symlinked .git fails closed', async t => {
+  const o = fixture(t);
+  fs.mkdirSync(path.join(o.workspace, '.agents'));
+  fs.writeFileSync(path.join(o.workspace, '.agents/rule.md'), 'keep');
+  fs.symlinkSync('.agents', path.join(o.workspace, '.claude'));
+  const r = await runSandbox({ ...o, command: '! touch .agents/rule.md 2>/dev/null; printf symlink-ok' });
+  assert.equal(r.exit_code, 0, r.content);
+  assert.equal(r.content, 'symlink-ok');
+  assert.equal(fs.readFileSync(path.join(o.workspace, '.agents/rule.md'), 'utf8'), 'keep');
+
+  const bad = fixture(t);
+  const outsideGit = path.join(bad.home, 'fake-git');
+  fs.mkdirSync(outsideGit);
+  fs.symlinkSync(outsideGit, path.join(bad.workspace, '.git'));
+  await assert.rejects(runSandbox({ ...bad, command: 'true' }), /symlinked \.git/);
+});
+
+test('spawnProcess reports dynamic maxLogBytes cap in truncated log notice', async t => {
+  const o = fixture(t);
+  const logFile = path.join(o.root, 'small.log');
+  const r = await runProcess('/bin/bash', ['-c', 'head -c 2000 /dev/zero | tr "\\0" a'], { logFile, maxLogBytes: 512 });
+  assert.equal(r.exit_code, 0);
+  const text = fs.readFileSync(logFile, 'utf8');
+  assert.match(text, /\[log truncated at 512 bytes\]/);
+});
