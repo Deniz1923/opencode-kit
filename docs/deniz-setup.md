@@ -11,6 +11,9 @@ as described in the README; its answer style, model and practical tools are kept
 - The sandbox implementation and generated permission policies live in this repo.
 - `packs/deniz-agents/` contains Build, Worker, Chat, Plan, Explore, Code Reviewer,
   Debugger and Test Engineer prompts, descriptions and access declarations.
+- `integrations/claude-subagent/` contains the optional Claude Code
+  `opencode-subagent` skill (`--claude-skill`: `~/.claude/skills/opencode-subagent/`
+  and its `scripts/oc-run` wrapper).
 - Optional workflow preferences enable todos and control delegation depth.
 - `examples/deniz-preferences.jsonc` records manual sharing, todo enabled,
   delegation depth 2, and optional Superpowers integration.

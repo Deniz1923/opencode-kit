@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { planInstall, listInstalled } from './install.mjs';
+import { planInstall, listInstalled, claudeSkillDir } from './install.mjs';
 import { loadPolicy } from '../policy.mjs';
 import { runSandbox, inspectScratchHealth } from '../sandbox.mjs';
 
@@ -36,6 +36,23 @@ export async function doctor(paths, { execute = true } = {}) {
       const plan = planInstall(paths, {});
       check('Ponytail skills', !plan.conflicts.length, 'Ponytail 5.3.3; native text skills; main mode explicit-only; existing agent permissions retained');
     } catch (e) { check('Ponytail skills', false, e.message); }
+  }
+  if (installed.some(c => c.id === 'claude-skill')) {
+    try {
+      const plan = planInstall(paths, {});
+      const skillConflict = plan.conflicts.some(c => c.key.startsWith('claude-skill:'));
+      const dir = claudeSkillDir(paths);
+      fs.accessSync(path.join(dir, 'SKILL.md'), fs.constants.R_OK);
+      fs.accessSync(path.join(dir, 'scripts/oc-run'), fs.constants.X_OK);
+      const jq = spawnSync('jq', ['--version'], { encoding: 'utf8', timeout: 5000 });
+      const hasJq = !jq.error && jq.status === 0;
+      const okay = !skillConflict && hasJq;
+      check('Claude Code skill', okay, !hasJq
+        ? 'jq is required by ~/.claude/skills/opencode-subagent/scripts/oc-run'
+        : skillConflict
+          ? 'Managed Claude skill files changed; review an update preview'
+          : '~/.claude/skills/opencode-subagent installed with executable scripts/oc-run and jq available');
+    } catch (e) { check('Claude Code skill', false, e.message); }
   }
   if(installed.some(c=>c.id==='usage')){
     try{

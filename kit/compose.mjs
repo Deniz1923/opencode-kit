@@ -126,5 +126,8 @@ export function compose(text, selection, resolutions = {}) {
     config = migrateConfig(config, { home: paths.home, paths, pluginPath: selection.pluginPath, accessPolicy: policy });
     installed.unshift({ id: 'sandbox', name: 'Linux workspace sandbox' }); contributions.push({ id: 'sandbox', before, after: structuredClone(config) });
   }
+  if (selection.claudeSkill) {
+    installed.push({ id: 'claude-skill', name: 'Claude Code opencode-subagent skill' });
+  }
   return { text: patchConfig(text, config), config, policy, conflicts, warnings, components: installed, contributions };
 }

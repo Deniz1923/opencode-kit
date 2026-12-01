@@ -16,8 +16,9 @@ verification, and next harness work.
 The installer targets **Linux x86-64** and requires Git and Node.js 22+.
 The sandbox supports OpenCode **2.1.3, 2.1.4, 2.2.1, 2.2.3, 2.2.4, 2.3.2, 2.4.1, 2.4.2 and 2.4.3**
 with bubblewrap **0.13.1**. The optional usage dashboard supports **2.2.4, 2.3.2, 2.4.1, 2.4.2 and
-2.4.3**. Agent packs and text skills can be installed separately. Preview,
-removal and transaction recovery remain available after an OpenCode upgrade.
+2.4.3**. Agent packs, text skills, and the Claude Code subagent skill can be
+installed separately. Preview, removal and transaction recovery remain available
+after an OpenCode upgrade.
 
 Clone the repository:
 
@@ -96,6 +97,28 @@ into every request. No upstream executable plugin, hooks, task board or telemetr
 is installed. Version **5.3.3** is bundled under MIT; see the preserved
 [license](integrations/ponytail/LICENSE) and
 [provenance](integrations/ponytail/PROVENANCE.json).
+
+## Optional Claude Code skill
+
+If you also drive OpenCode from Claude Code, install the bundled
+`opencode-subagent` skill into `~/.claude/skills/opencode-subagent/`:
+
+```sh
+node cli.mjs init --claude-skill --dry-run
+node cli.mjs init --claude-skill --apply
+node cli.mjs update claude-skill --apply
+node cli.mjs remove claude-skill --apply
+```
+
+This installs [SKILL.md](integrations/claude-subagent/SKILL.md) and the executable
+[scripts/oc-run](integrations/claude-subagent/scripts/oc-run) wrapper (`jq`
+required on `PATH`). It leaves `opencode.json` untouched and does not install any
+OpenCode plugins or runtime code. `oc-run` enforces `--archived --title ...
+--format json`, refuses `--auto`, interrupts the session on `SIGTERM`/timeout,
+prints only the final answer on stdout, and logs refusals/errors, worktree paths
+(`-w`), and token usage on stderr—pair it with `worker` (`workspace-write`,
+`escape: deny`, no `webfetch`/`websearch`) for isolated edits and `explore` for
+read-only research.
 
 ## Profiles
 

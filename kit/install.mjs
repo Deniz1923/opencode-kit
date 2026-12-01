@@ -37,6 +37,23 @@ function stateAt(paths) {
   return state;
 }
 const journalPath = paths => path.join(paths.kitConfig, 'transaction.json');
+export const claudeSkillDir = paths => path.join(paths.home, '.claude', 'skills', 'opencode-subagent');
+function claudeSkillFiles(paths) {
+  const base = claudeSkillDir(paths), src = path.join(ROOT, 'integrations/claude-subagent'), files = [];
+  function include(directory) {
+    for (const entry of fs.readdirSync(path.join(src, directory), { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name, 'en'))) {
+      const relative = directory ? path.join(directory, entry.name) : entry.name;
+      if (entry.isSymbolicLink()) throw new Error('Managed Claude skill symlinks are unsupported');
+      if (entry.isDirectory()) include(relative);
+      else if (entry.isFile()) {
+        const full = path.join(src, relative);
+        files.push({ path: path.join(base, relative), relative, after: fs.readFileSync(full, 'utf8'), mode: fs.statSync(full).mode & 0o111 ? 0o755 : 0o644 });
+      }
+    }
+  }
+  include('');
+  return files;
+}
 function assertReady(paths) {
   for (const p of [paths.configDir, paths.kitConfig, paths.store, paths.policy, paths.state]) checkPath(p);
   if (read(journalPath(paths), true) !== null) throw new Error('Interrupted installation; run opencode-kit recover first');
@@ -117,6 +134,7 @@ export function planInstall(paths, requested = {}, resolutions = {}, { remove } 
     if (remove === 'sandbox') selection.sandbox = false;
     else if (remove === 'usage') selection.usage = false;
     else if (remove === 'ponytail') selection.ponytail = false;
+    else if (remove === 'claude-skill') selection.claudeSkill = false;
     else if (remove === 'workflow:deniz') selection.workflow = false;
     else selection.packs = selection.packs.filter(pack => pack.id !== remove);
   }
@@ -144,17 +162,75 @@ export function planInstall(paths, requested = {}, resolutions = {}, { remove } 
     code = { hash, directory: path.join(paths.store, 'versions', hash.slice(0, 20)), files: [] };
   } else if (needsCode) code = codeFiles(paths);
   selection.pluginPath = code?.directory;
-  const composed = compose(patchConfig(configText, baseline), selection, { ...state?.resolutions, ...resolutions });
+  const mergedResolutions = { ...state?.resolutions, ...resolutions };
+  const composed = compose(patchConfig(configText, baseline), selection, mergedResolutions);
   conflicts.push(...composed.conflicts);
+  const prevClaudeSkill = state?.claudeSkill ?? null;
+  const skillEntries = [];
+  let nextClaudeSkill = null;
+  if (selection.claudeSkill) {
+    nextClaudeSkill = {};
+    const desired = claudeSkillFiles(paths);
+    for (const item of desired) {
+      const current = read(item.path, false);
+      const prev = prevClaudeSkill?.[item.relative] ?? null;
+      let after = item.after;
+      if (current !== null && current !== item.after && (prev === null || current !== prev)) {
+        const key = 'claude-skill:' + item.relative;
+        const choice = mergedResolutions[key];
+        if (choice?.action === 'keep') after = current;
+        else if (choice?.action !== 'replace') conflicts.push({ key, path: ['claude-skill', item.relative], owner: 'claude-skill', current, proposed: item.after, rename: false });
+      }
+      skillEntries.push({ path: item.path, after, mode: item.mode });
+      nextClaudeSkill[item.relative] = after === current && current !== item.after ? (prev ?? item.after) : item.after;
+    }
+    for (const [relative, prev] of Object.entries(prevClaudeSkill ?? {})) {
+      if (desired.some(d => d.relative === relative)) continue;
+      const target = path.join(claudeSkillDir(paths), relative);
+      const current = read(target, false);
+      if (current === null) continue;
+      let after = null;
+      if (current !== prev) {
+        const key = 'claude-skill:' + relative;
+        const choice = mergedResolutions[key];
+        if (choice?.action === 'keep') after = current;
+        else if (choice?.action !== 'replace') conflicts.push({ key, path: ['claude-skill', relative], owner: 'previous claude-skill installation', current, proposed: null, rename: false });
+      }
+      skillEntries.push({ path: target, after, mode: 0o644 });
+    }
+  } else if (prevClaudeSkill) {
+    for (const [relative, prev] of Object.entries(prevClaudeSkill)) {
+      const target = path.join(claudeSkillDir(paths), relative);
+      const current = read(target, false);
+      if (current === null) continue;
+      let after = null;
+      if (current !== prev) {
+        const key = 'claude-skill:' + relative;
+        const choice = mergedResolutions[key];
+        if (choice?.action === 'keep') after = current;
+        else if (choice?.action !== 'replace') conflicts.push({ key, path: ['claude-skill', relative], owner: 'previous claude-skill installation', current, proposed: null, rename: false });
+      }
+      skillEntries.push({ path: target, after, mode: 0o644 });
+    }
+  }
   const storedSelection = { ...selection }; delete storedSelection.paths; delete storedSelection.pluginPath;
   const nextState = { schemaVersion: 1, configFile: file, baseline, installed: composed.config, selection: storedSelection,
-    components: composed.components, resolutions: { ...state?.resolutions, ...resolutions }, policy: composed.policy ?? null, codeHash: code?.hash ?? null };
+    components: composed.components, resolutions: mergedResolutions, policy: composed.policy ?? null, codeHash: code?.hash ?? null,
+    ...(nextClaudeSkill ? { claudeSkill: nextClaudeSkill } : {}) };
   const finalText = patchConfig(configText, composed.config);
-  const files = [{ path: file, after: finalText }, { path: paths.policy, after: composed.policy ? json(composed.policy) : retainPolicy ?? null }, { path: paths.state, after: json(nextState) }];
-  if (!selection.sandbox && !state?.selection.sandbox) files.splice(1, 1);
+  const writesConfig = read(file) !== null || !equal(baseline, composed.config)
+    || Boolean(selection.sandbox || selection.usage || selection.ponytail || selection.workflow || selection.packs?.length);
+  const files = [
+    ...(writesConfig ? [{ path: file, after: finalText }] : []),
+    { path: paths.policy, after: composed.policy ? json(composed.policy) : retainPolicy ?? null },
+    { path: paths.state, after: json(nextState) },
+    ...skillEntries,
+  ];
+  if (!selection.sandbox && !state?.selection.sandbox) files.splice(writesConfig ? 1 : 0, 1);
   if (code) files.unshift(...code.files);
+  const skillRoot = claudeSkillDir(paths);
   for (const f of files) {
-    f.before = read(f.path, f.path !== file);
+    f.before = read(f.path, f.path !== file && !inside(f.path, skillRoot));
     if (f.before !== null) {
       try { f.beforeMode = fs.statSync(f.path).mode & 0o777; } catch { /* ignore */ }
     }
@@ -176,6 +252,7 @@ function atomic(file, text, mode = 0o600) {
   try {
     const fd = fs.openSync(temp, 'wx', mode);
     try { fs.writeFileSync(fd, text); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+    fs.chmodSync(temp, mode);
     fs.renameSync(temp, file);
     const directory = fs.openSync(path.dirname(file), 'r'); try { fs.fsyncSync(directory); } finally { fs.closeSync(directory); }
   } finally { fs.rmSync(temp, { force: true }); }
@@ -194,7 +271,10 @@ function takeLock(paths, recovering = false) {
   return () => fs.unlinkSync(file);
 }
 function allowedFile(paths, file, config) {
-  return file === config || file === paths.policy || file === paths.state || (inside(file, path.join(paths.store, 'versions')) && file !== path.join(paths.store, 'versions'));
+  const skillRoot = claudeSkillDir(paths);
+  return file === config || file === paths.policy || file === paths.state
+    || (inside(file, path.join(paths.store, 'versions')) && file !== path.join(paths.store, 'versions'))
+    || (inside(file, skillRoot) && file !== skillRoot);
 }
 function rollback(paths, journal) {
   if (journal.schemaVersion !== 1 || !Array.isArray(journal.files) || !['opencode.json', 'opencode.jsonc'].some(n => journal.configFile === path.join(paths.configDir, n))) throw new Error('Invalid recovery journal');
@@ -232,6 +312,12 @@ export function applyPlan(plan, { faultAfter, interruptAfter } = {}) {
     }
     if (plan.components.some(c => c.id === 'sandbox')) loadPolicy(plan.paths.policy);
     fs.unlinkSync(journalPath(plan.paths));
+    const skillRoot = claudeSkillDir(plan.paths);
+    if (files.some(f => f.after === null && inside(f.path, skillRoot))) {
+      for (const dir of [path.join(skillRoot, 'scripts'), skillRoot]) {
+        try { fs.rmdirSync(dir); } catch { /* keep non-empty or absent directory */ }
+      }
+    }
     return { changed: true, backup, components: plan.components };
   } catch (error) {
     if (journal && !error.interrupted) {

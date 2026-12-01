@@ -36,7 +36,7 @@ records. Use the README and this handoff for current behavior.
 | Native permission policy and agent access | `config.mjs`, `defaults.mjs`, `policy.mjs` |
 | Terminal runtime, workspace approval, session hooks | `index.js`, `sandbox.mjs`, `workspaces.mjs` |
 | Build, Chat, Plan, and specialists | `packs/deniz-agents/` |
-| Superpowers, Ponytail, and usage dashboard | `integrations/` |
+| Superpowers, Ponytail, Claude Code skill, and usage dashboard | `integrations/` |
 | Regression tests and coding evaluations | `test/`, [`evals/`](../evals/README.md) |
 
 The plugin owns `sandbox_shell`. The kit hard-denies OpenCode's native agent
@@ -85,6 +85,7 @@ in an ordinary message does not trigger the handoff guidance.
 | Real HY4 Flash Free `worker` smoke test (2026-12-01) | Disposable `--standalone --archived --title "worker-smoke" --agent worker` run on `opencode/hy4-flash-free` solved the `bug` eval (`PASS bug`); Step 1 cold-start input dropped to `3,797` uncached + `1,024` cached (`4,821` total vs `9,648` on `build`), with no extra title call. |
 | Worktree (`-w`) carve-out & `worker` web denial (2026-12-01) | Verified across `npm test` (177/177 PASS with `/tmp` npm cache), `npm run test:opencode` (57/57 PASS on OpenCode 2.4.3 including `opencode run -w --agent worker`), and `npm run test:usage-ui` (`PASS actual OpenCode TUI`). Live rollout installed runtime `5f3dff763b09cb9542d6` (backup under `~/.config/opencode-kit/backups/2026-12-01T13-23-44-572Z-549956d8-48c4-4bc7-af79-041796481aa3`), restarted service at `http://127.0.0.1:49374`, and `node cli.mjs doctor` passed all 9 checks. |
 | Real DeepSeek V4.1 Flash Free `-w` smoke test (2026-12-01) | Disposable `opencode run -w --archived --title wt-smoke --agent worker -m opencode/deepseek-v4.1-flash-free` against the live persistent service created `hello.txt` (`HELLO\n`) via `write`, verified `cat hello.txt` and confirmed `~/.local/share/opencode/opencode.db` is masked (`! test -e`) inside `sandbox_shell` (`exit_code: 0`); disposable worktree and `/tmp` repo removed afterward. |
+| Claude Code `--claude-skill` integration (2026-12-01) | Bundled `integrations/claude-subagent/` (`SKILL.md` + `scripts/oc-run`) as managed component `claude-skill`. `npm test` passed 179/179 (including packaged install, `doctor --full`, `install.test.mjs`, and `cli.test.mjs`). Live `node cli.mjs init --claude-skill --dry-run` and `--apply` enrolled the existing `~/.claude/skills/opencode-subagent/` with zero conflicts and without touching `opencode.json` or the OpenCode runtime (backup under `~/.config/opencode-kit/backups/2026-12-01T13-49-05-864Z-6560cf26-ce92-47b0-8fdc-696edc6399c8`); `node cli.mjs doctor` passed all 10 checks including `Claude Code skill`. |
 
 The local scripted suite uses no provider quota. The two HY4 runs used fresh
 disposable sessions. They measure the handoff behavior only.

@@ -15,6 +15,7 @@ const help = `OpenCode kit (Linux x86-64)
   opencode-kit init --sandbox --agents deniz --workflow --apply
   opencode-kit init --usage --apply
   opencode-kit init --ponytail --apply
+  opencode-kit init --claude-skill --apply
   opencode-kit add agents PATH|github:OWNER/REPO#REF --apply
   opencode-kit list
   opencode-kit update [COMPONENT] --apply
@@ -29,6 +30,7 @@ Options:
   --workflow         Include optional todo/delegation preferences
   --usage            Include the metadata-only /usage-live dashboard (OpenCode 2.2.4, 2.3.2, 2.4.1, 2.4.2, or 2.4.3)
   --ponytail         Include optional Ponytail 5.3.3 text skills (no hooks)
+  --claude-skill     Install ~/.claude/skills/opencode-subagent for Claude Code
   --profile ID=ROLE  read-only, planner, or workspace-write (repeatable)
   --escape ID=VALUE  ask or deny (repeatable; explicit denials remain)
   --planning-root P  Relative folder writable by planners (repeatable)
@@ -45,7 +47,7 @@ agent packs are executed. Existing executable plugins remain your responsibility
 function parse(argv) {
   const options = { agents: [], profile: [], escape: [], planningRoot: [], positional: [] };
   const values = { '--agents': 'agents', '--namespace': 'namespace', '--profile': 'profile', '--escape': 'escape', '--planning-root': 'planningRoot', '--scratch': 'scratch', '--resolve': 'resolve' };
-  const flags = { '--sandbox': 'sandbox', '--workflow': 'workflow', '--usage':'usage', '--ponytail': 'ponytail', '--apply': 'apply', '--dry-run': 'dryRun', '--restart': 'restart', '--interactive': 'interactive', '--full': 'full', '--help': 'help', '-h': 'help' };
+  const flags = { '--sandbox': 'sandbox', '--workflow': 'workflow', '--usage':'usage', '--ponytail': 'ponytail', '--claude-skill': 'claudeSkill', '--apply': 'apply', '--dry-run': 'dryRun', '--restart': 'restart', '--interactive': 'interactive', '--full': 'full', '--help': 'help', '-h': 'help' };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (values[arg]) {
@@ -103,15 +105,16 @@ export async function main(argv = process.argv.slice(2)) {
   let prompts;
   try {
     const selection = { packs: [] };
-    if (command === 'init' && !o.sandbox && !o.agents.length && !o.workflow && !o.usage && !o.ponytail) {
-      if (!interactive) throw new Error('Select --sandbox, --agents SOURCE, --workflow, --usage or --ponytail; run init in a terminal for the menu');
+    if (command === 'init' && !o.sandbox && !o.agents.length && !o.workflow && !o.usage && !o.ponytail && !o.claudeSkill) {
+      if (!interactive) throw new Error('Select --sandbox, --agents SOURCE, --workflow, --usage, --ponytail or --claude-skill; run init in a terminal for the menu');
       prompts = promptSession();
-      const answer = await prompts.ask('Choose components:\n1. Sandbox + Deniz agents + workflow (recommended)\n2. Sandbox only\n3. Deniz agents only\n4. Usage dashboard only\n5. Cancel\n6. Ponytail skills only');
+      const answer = await prompts.ask('Choose components:\n1. Sandbox + Deniz agents + workflow (recommended)\n2. Sandbox only\n3. Deniz agents only\n4. Usage dashboard only\n5. Cancel\n6. Ponytail skills only\n7. Claude Code opencode-subagent skill only');
       if (answer === '1') { o.sandbox = true; o.agents.push('deniz'); o.workflow = true; }
       else if (answer === '2') o.sandbox = true;
       else if (answer === '3') o.agents.push('deniz');
       else if(answer==='4')o.usage=true;
       else if(answer==='6')o.ponytail=true;
+      else if(answer==='7')o.claudeSkill=true;
       else { console.log('Cancelled'); return; }
     }
     if (command === 'add') {
@@ -121,6 +124,7 @@ export async function main(argv = process.argv.slice(2)) {
     if (o.sandbox) selection.sandbox = true; if (o.workflow) selection.workflow = true; if (o.scratch) selection.scratchRoot = path.resolve(o.scratch);
     if(o.usage)selection.usage=true;
     if(o.ponytail)selection.ponytail=true;
+    if(o.claudeSkill)selection.claudeSkill=true;
     const existing = installedSelection(paths);
     if (command === 'update') {
       const installed = listInstalled(paths);

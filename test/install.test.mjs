@@ -6,7 +6,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { policyPaths } from '../policy.mjs';
 import { parseConfig } from '../kit/compose.mjs';
-import { planInstall, applyPlan, planRemoval, listInstalled, recover } from '../kit/install.mjs';
+import { planInstall, applyPlan, planRemoval, listInstalled, recover, claudeSkillDir } from '../kit/install.mjs';
 
 function fixture(t) {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'oc-install-')); t.after(() => fs.rmSync(home, { recursive: true, force: true }));
@@ -117,4 +117,52 @@ test('failed update rollback preserves original executable mode on existing file
   const p = planInstall(paths, { packs: [pack] });
   assert.throws(() => applyPlan(p, { faultAfter: 1 }), /injected/i);
   assert.equal(fs.statSync(config).mode & 0o777, 0o700);
+});
+
+test('claude-skill installs executable files without touching opencode.json, handles conflicts, and rolls back cleanly', t => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'oc-claude-install-'));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const paths = policyPaths(home, {});
+  const dir = claudeSkillDir(paths);
+  const runner = path.join(dir, 'scripts/oc-run');
+  const skill = path.join(dir, 'SKILL.md');
+  const ocConfig = path.join(paths.configDir, 'opencode.json');
+
+  // Fresh install does not create opencode.json.
+  applyPlan(planInstall(paths, { claudeSkill: true }));
+  assert.equal(fs.existsSync(ocConfig), false);
+  assert.ok(fs.existsSync(skill));
+  assert.equal(fs.statSync(runner).mode & 0o777, 0o755);
+  assert.equal(applyPlan(planInstall(paths)).changed, false);
+
+  // User edit causes conflict on removal until resolved.
+  fs.appendFileSync(skill, '\n# local note\n');
+  const remConflict = planRemoval(paths, 'claude-skill');
+  assert.ok(remConflict.conflicts.some(c => c.key === 'claude-skill:SKILL.md'));
+  assert.throws(() => applyPlan(remConflict), /conflict/i);
+  applyPlan(planRemoval(paths, 'claude-skill', { 'claude-skill:SKILL.md': { action: 'keep' } }));
+  assert.ok(fs.existsSync(skill));
+  assert.equal(fs.existsSync(runner), false);
+
+  // Pre-existing differing SKILL.md can be kept on install and doctor remains clean.
+  applyPlan(planInstall(paths, { claudeSkill: true }, { 'claude-skill:SKILL.md': { action: 'keep' } }));
+  assert.match(fs.readFileSync(skill, 'utf8'), /# local note/);
+  assert.equal(planInstall(paths, {}).conflicts.length, 0);
+
+  // Replacing restores bundled content, and interrupted/faulted removal restores files.
+  applyPlan(planInstall(paths, { claudeSkill: true }, { 'claude-skill:SKILL.md': { action: 'replace' } }));
+  assert.doesNotMatch(fs.readFileSync(skill, 'utf8'), /# local note/);
+
+  assert.throws(() => applyPlan(planRemoval(paths, 'claude-skill'), { faultAfter: 2 }), /injected/i);
+  assert.ok(fs.existsSync(skill));
+  assert.equal(fs.statSync(runner).mode & 0o777, 0o755);
+
+  assert.throws(() => applyPlan(planRemoval(paths, 'claude-skill'), { interruptAfter: 2 }), /interrupted/i);
+  recover(paths);
+  assert.ok(fs.existsSync(skill));
+  assert.equal(fs.statSync(runner).mode & 0o777, 0o755);
+
+  applyPlan(planRemoval(paths, 'claude-skill'));
+  assert.equal(fs.existsSync(dir), false);
+  assert.equal(listInstalled(paths).length, 0);
 });

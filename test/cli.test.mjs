@@ -119,3 +119,38 @@ test('doctor reports stale scratch locks as self-recovering and fails on unsafe 
   const unsafe = checks.find(c => c.name === 'scratch and locks');
   assert.equal(unsafe.okay, false, unsafe.detail);
 });
+
+test('claude-skill CLI supports preview, apply, list, doctor, update, removal and oc-run flag guards', t => {
+  const { home, env, run } = fixture(t);
+  let r = run('init', '--claude-skill', '--dry-run');
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /claude-skill/);
+  assert.equal(fs.existsSync(home + '/.claude/skills/opencode-subagent'), false);
+  assert.equal(fs.existsSync(home + '/.config/opencode/opencode.json'), false);
+
+  r = run('init', '--claude-skill', '--apply');
+  assert.equal(r.status, 0, r.stderr);
+  const runner = home + '/.claude/skills/opencode-subagent/scripts/oc-run';
+  assert.ok(fs.existsSync(runner));
+  assert.match(run('list').stdout, /claude-skill/);
+  r = run('doctor');
+  assert.equal(r.status, 0, r.stderr + r.stdout);
+  assert.match(r.stdout, /PASS Claude Code skill/);
+
+  for (const forbidden of ['--auto', '--format', '--archived', '--title']) {
+    const check = spawnSync(runner, [forbidden, 'hi'], { env, encoding: 'utf8', timeout: 5000 });
+    assert.equal(check.status, 2, `${forbidden}: ${check.stderr}`);
+  }
+
+  r = run('update', 'claude-skill', '--apply');
+  assert.equal(r.status, 0, r.stderr);
+  r = run('remove', 'claude-skill', '--apply');
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(fs.existsSync(home + '/.claude/skills/opencode-subagent'), false);
+  assert.equal(run('list').stdout.trim(), 'No kit components installed');
+
+  // Interactive option 7 installs claude-skill as well.
+  const menu = spawnSync(process.execPath, [root + '/cli.mjs', 'init', '--interactive'], { env, encoding: 'utf8', input: '7\n1\n2\n', timeout: 15000 });
+  assert.equal(menu.status, 0, menu.stderr);
+  assert.ok(fs.existsSync(runner));
+});

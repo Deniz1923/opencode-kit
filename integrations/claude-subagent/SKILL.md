@@ -1,0 +1,44 @@
+---
+name: opencode-subagent
+description: Delegate a self-contained task to a non-Claude model (DeepSeek, Kimi, GLM, Qwen, etc.) via the local OpenCode CLI and its bwrap sandbox. Use when the user asks for an opencode/deepseek/other-model subagent, or when a cheap second opinion or bulk read-only exploration would help.
+---
+
+# OpenCode subagent
+
+Run the wrapper from the target project directory (OpenCode uses cwd as the workspace):
+
+```sh
+cd <project> && timeout 900 ~/.claude/skills/opencode-subagent/scripts/oc-run --agent <agent> -m <model> "<self-contained brief>"
+```
+
+`oc-run` passes everything to `opencode run`, and adds `--archived`, `--title "${OC_TITLE:-subagent}"` (skips the extra title-generation LLM call) and `--format json`. It refuses `--auto`.
+- **stdout**: only the assistant's final text.
+- **stderr**: `[oc-run] REFUSED:` / `tool error:` lines for every rejected permission or failed tool, then a footer: `session=… steps=… tokens in=… cache_read=… out=…`.
+- On SIGTERM/timeout it kills the client and interrupts the server-side session, so nothing keeps burning tokens. On a non-zero exit it keeps the raw JSONL log and prints its path.
+
+## Models
+The user usually names one. Default `opencode-go/deepseek-v4.1-flash`; free: `opencode/deepseek-v4.1-flash-free`, `opencode/hy4-flash-free`. List: `opencode models`.
+
+## Agents (opencode-kit sandbox profiles)
+- `explore` (default), `code-reviewer`, `debugger`, `test-engineer`: read-only. They keep `read`, `glob`, `grep`, `sandbox_shell` (bwrap, no network, workspace read-only), `webfetch`, `websearch` and `skill`. They have no `edit`, `question`, `workspace_approve`, `execute`, or worktree tools. `automation_*`/`generate_*` are denied globally.
+- `worker`: headless edits. Workspace-write, `shell_unsandboxed` denied (cannot escape bwrap even with `--auto`), no subagents, questions, todos or Code Mode, max 35 steps. No `webfetch`/`websearch` (so it can't leak `.env`): if the edit depends on external docs, fetch them yourself and put the relevant parts in the brief. Review with `git status --short` + `git diff`: plain `git diff` misses new files.
+- `build`: escape hatch only, for when the child must delegate to its own subagents. It has a much bigger prompt and can ask for host escapes.
+- **Never pass `--auto`.** It approves every `ask`, including `shell_unsandboxed` on `build`/`chat`/`general`/`test-engineer`. `oc-run` refuses it.
+
+## Isolation / parallel edits
+- Pass `-w` to give `worker` its own git worktree (parallel edits, or a dirty main tree). It is created at `~/.local/share/opencode/worktree/<hash>/<name>`, and `oc-run` prints `[oc-run] worktree: <path>`. OpenCode never removes it, so after the run:
+  ```sh
+  W=<path>; git -C $W status --short          # review; then to take the changes:
+  git -C $W add -A && git -C $W diff --cached | git apply
+  git worktree remove --force $W              # always, taken or not
+  ```
+- Parallel runs: several background Bash calls (`run_in_background: true`), each with `-w` if they edit.
+
+## Limits of headless runs
+- Every `ask` permission is auto-rejected. That blocks reads outside cwd, `~/.claude`, `~/.config/opencode`, `~/.ssh` and so on, plus edits to `opencode.json`/`.claude/`/`.mcp.json`. Start in the right root and keep outside paths out of the brief. `oc-run` surfaces refusals on stderr; the model itself tends to work around them silently.
+- Project `.env`: native `read`/`grep` are denied, but scripts and tests in `sandbox_shell` can read it, and so can a plain `cat`. The read-only agents still have web tools, so a prompt-injected one could leak it. Don't point them at untrusted repos that have a real `.env`.
+
+## Briefs and results
+- The child starts cold: put paths, goal, constraints and the wanted output format in the brief.
+- Treat its output as unverified: check claims before relaying them.
+- Follow-up in the same context: `oc-run -s <sessionID> --agent <agent> -m <model> "…"` (session ID from the footer).

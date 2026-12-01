@@ -1,0 +1,61 @@
+#!/usr/bin/env bash
+# Headless `opencode run`: enforced flags, final text on stdout, footer + refusals on stderr.
+# Usage: oc-run --agent <agent> -m <model> [-w] [-s <sessionID>] "<brief>"   (OC_TITLE overrides the title)
+set -uo pipefail
+
+for a in "$@"; do
+  case $a in
+    --auto) echo "oc-run: --auto is never allowed (it auto-approves host escapes)" >&2; exit 2 ;;
+    --format|--format=*|--archived|--title|--title=*) echo "oc-run: $a is set by oc-run" >&2; exit 2 ;;
+  esac
+done
+
+log=$(mktemp "${TMPDIR:-/tmp}/oc-run.XXXXXX.jsonl")
+pid=""
+first_sid() { jq -rR 'fromjson? | .sessionID // empty' "$log" | head -1; }
+
+on_signal() {
+  if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+    local sid; sid=$(first_sid)
+    # Killing the client normally aborts the run; interrupt server-side too so nothing keeps burning tokens.
+    [ -n "$sid" ] && opencode api POST "/api/session/$sid/interrupt" --data '{}' >/dev/null 2>&1
+    kill "$pid" 2>/dev/null; wait "$pid" 2>/dev/null
+    echo "[oc-run] interrupted session=${sid:-unknown} log=$log" >&2
+  fi
+  exit 143
+}
+trap on_signal TERM INT HUP
+
+opencode run --archived --title "${OC_TITLE:-subagent}" --format json "$@" >"$log" 2>&1 &
+pid=$!
+wait "$pid"; rc=$?
+pid=""
+
+# Final answer: text parts of the last step (fallback: last text part anywhere).
+answer=$(jq -rRs '
+  [split("\n")[] | fromjson? | select(type == "object")] as $ev
+  | ([$ev[] | .type] | rindex("step_start") // 0) as $i
+  | ([$ev[$i:][] | select(.type == "text") | .part.text] | join("\n")) as $last
+  | if $last != "" then $last else ([$ev[] | select(.type == "text") | .part.text] | last // "") end
+' "$log")
+if [ -n "$answer" ]; then printf '%s\n' "$answer"
+else echo "[oc-run] WARNING: no final answer (step limit hit, model error, or killed); see errors below" >&2; fi
+
+# Refusals, errors and footer go to stderr so stdout stays the answer.
+{
+  sed 's/\x1b\[[0-9;]*m//g' "$log" | grep -F 'auto-rejecting' | sed 's/^/[oc-run] REFUSED: /'
+  jq -rRs '
+    [split("\n")[] | fromjson? | select(type == "object")] as $ev
+    | ($ev[] | select(.type == "tool_use" and .part.state.status == "error")
+        | "[oc-run] tool error: \(.part.tool) \(.part.state.input | tostring | .[0:120]): \(.part.state.error | tostring | .[0:200])"),
+      ($ev[] | select(.type == "error") | "[oc-run] error: \(.error // . | tostring | .[0:300])"),
+      ([$ev[] | select(.type == "step_finish") | .part.tokens] as $t
+        | "[oc-run] session=\([$ev[] | .sessionID // empty] | first // "none") steps=\($t | length) tokens in=\([$t[].input // 0] | add // 0) cache_read=\([$t[].cache.read // 0] | add // 0) out=\([$t[].output // 0] | add // 0)")
+  ' "$log"
+  # Anything that is neither JSON nor a refusal (crash text, bad model name) would otherwise vanish.
+  grep -v '^{' "$log" | sed 's/\x1b\[[0-9;]*m//g' | grep -vF 'auto-rejecting' | grep -v '^\s*$' \
+    | sed -E 's/^worktree (.*)/[oc-run] worktree: \1 (remove when done)/; /^\[oc-run\]/!s/^/[oc-run] stderr: /' | head -20
+} >&2
+
+if [ "$rc" -eq 0 ]; then rm -f "$log"; else echo "[oc-run] exit=$rc log=$log" >&2; fi
+exit "$rc"
