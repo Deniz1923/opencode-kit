@@ -27,7 +27,7 @@ Agent IDs depend on the install: `jq -r '.agents|keys[]' ~/.config/opencode/open
 - **Never pass `--auto`.** It approves every `ask`, including `shell_unsandboxed` on `build`/`chat`/`general`/`test-engineer`. `oc-run` refuses it.
 
 ## Isolation / parallel edits
-- Pass `-w` to give `worker` its own git worktree (parallel edits, or a dirty main tree). It is created at `~/.local/share/opencode/worktree/<hash>/<name>`, and `oc-run` prints `[oc-run] worktree: <path>`. OpenCode never removes it, so after the run:
+- Pass `-w` to give `worker` its own git worktree (parallel edits, or a dirty main tree). It is created at `~/.local/share/opencode/worktree/<hash>/<name>`, and `oc-run` prints `[oc-run] worktree: <path>`. It starts from `HEAD`, so uncommitted changes are not in it: commit first, or run without `-w`. Applying its patch onto a dirty main tree works. OpenCode never removes it, so after the run:
   ```sh
   W=<path>; git -C $W status --short          # review; then to take the changes:
   git -C $W add -A && git -C $W diff --cached | git apply
@@ -36,10 +36,15 @@ Agent IDs depend on the install: `jq -r '.agents|keys[]' ~/.config/opencode/open
 - Parallel runs: several background Bash calls (`run_in_background: true`), each with `-w` if they edit.
 
 ## Limits of headless runs
-- Every `ask` permission is auto-rejected. That blocks reads outside cwd, `~/.claude`, `~/.config/opencode`, `~/.ssh` and so on, plus edits to `opencode.json`/`.claude/`/`.mcp.json`. Start in the right root and keep outside paths out of the brief. `oc-run` surfaces refusals on stderr; the model itself tends to work around them silently.
+- The workspace is the git repo root (or cwd outside a repo), even when started from a subdirectory.
+- `sandbox_shell` has no network: `pip`/`npm install` and `curl` fail, so dependencies must already be installed. Host escapes are refused. For long commands, tell `worker` to use `sandbox_job` with `background: true` and wait for it.
+- Every `ask` permission is auto-rejected. That blocks reads outside the workspace, `~/.claude`, `~/.config/opencode`, `~/.ssh` and so on, plus edits to `opencode.json`/`.claude/`/`.mcp.json`. Start in the right root and keep outside paths out of the brief. `oc-run` surfaces refusals on stderr; the model itself tends to work around them silently.
 - Project `.env`: native `read`/`grep` are denied, but scripts and tests in `sandbox_shell` can read it, and so can a plain `cat`. The read-only agents still have web tools, so a prompt-injected one could leak it. Don't point them at untrusted repos that have a real `.env`.
 
 ## Briefs and results
 - The child starts cold: put paths, goal, constraints and the wanted output format in the brief.
+- Name the exact check commands and cap the reply size. Open-ended briefs make the read-only specialists run long extra audits; `test-engineer` once took 17 steps for a "run the tests" request.
+- `-f <file>` attaches a file's text to the brief; the model sees the content, not a path.
+- Children can load OpenCode skills, e.g. ask `code-reviewer` to follow `ponytail-review`.
 - Treat its output as unverified: check claims before relaying them.
 - Follow-up in the same context: `oc-run -s <sessionID> --agent <agent> -m <model> "…"` (session ID from the footer).
