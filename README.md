@@ -120,6 +120,11 @@ prints only the final answer on stdout, and logs refusals/errors, worktree paths
 `escape: deny`, no `webfetch`/`websearch`) for isolated edits and `explore` for
 read-only research.
 
+The kit owns the installed copy: to change the skill, edit
+`integrations/claude-subagent/` and run `node cli.mjs update claude-skill --apply`.
+Edits made only under `~/.claude/skills/opencode-subagent/` drift from the kit's
+record and can be overwritten by a later update.
+
 ## Profiles
 
 | Profile | Project writes | Scratch | Host escape |
