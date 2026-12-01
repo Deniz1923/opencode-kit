@@ -4,7 +4,7 @@ import os from 'node:os';
 import { createHash, randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
-import { planningRoot, privatePaths, policyPaths, canonicalTarget } from './policy.mjs';
+import { planningRoot, privatePaths, policyPaths, canonicalTarget, findOpencodeWorktree } from './policy.mjs';
 
 export const INSTALL_DIR = path.dirname(fileURLToPath(import.meta.url));
 const SPECIAL_ROOTS = new Set(['/', '/tmp', '/run', '/dev/shm', '/dev', '/proc', '/sys']);
@@ -588,9 +588,21 @@ export async function spawnSandbox({
   };
 
   try {
+    const wt = findOpencodeWorktree(workspace, home, env);
+    const explicitMaskCoversWorkspace = maskedPaths.some(m => {
+      if (!path.isAbsolute(m)) throw unavailable('mask path must be absolute');
+      return fs.existsSync(m) && inside(workspace, fs.realpathSync(m));
+    });
+    const worktreeDataDir = wt && !explicitMaskCoversWorkspace ? wt.dataDir : null;
     const args = ['--unshare-all', '--die-with-parent', '--new-session', '--cap-drop', 'ALL',
       '--ro-bind', '/', '/', '--dev', '/dev', '--proc', '/proc', '--tmpfs', '/run', '--tmpfs', '/tmp', '--tmpfs', '/dev/shm'];
-    if (!SPECIAL_ROOTS.has(workspace)) args.push(writable ? '--bind' : '--ro-bind', workspace, workspace);
+    if (!SPECIAL_ROOTS.has(workspace)) {
+      if (worktreeDataDir) {
+        args.push('--tmpfs', worktreeDataDir, writable ? '--bind' : '--ro-bind', workspace, workspace, '--remount-ro', worktreeDataDir);
+      } else {
+        args.push(writable ? '--bind' : '--ro-bind', workspace, workspace);
+      }
+    }
 
     const unsafeSymlinkTargets = [realScratchRoot];
     // Optional safe /tmp/opencode bridge (host /tmp remains isolated via --tmpfs /tmp).
@@ -676,6 +688,7 @@ export async function spawnSandbox({
       if (!path.isAbsolute(value)) throw unavailable('mask path must be absolute');
       if (!fs.existsSync(value)) continue;
       const real = fs.realpathSync(value);
+      if (worktreeDataDir && real === worktreeDataDir) continue;
       if (fs.statSync(real).isDirectory()) args.push('--tmpfs', real, '--remount-ro', real);
       else args.push('--ro-bind', '/dev/null', real);
     }

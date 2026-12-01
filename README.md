@@ -119,8 +119,8 @@ node cli.mjs init --sandbox --profile team/builder=workspace-write \
 ```
 
 Review the printed profiles. Host escape always requires approval. Defaults are
-writer (`escape: ask`) for Build/General/Chat, lean headless writer (`escape: deny`)
-for Worker, planner for Plan, reader for review/exploration.
+writer (`escape: ask`) for Build/General/Chat, lean headless writer (`escape: deny`,
+no `webfetch`/`websearch`) for Worker, planner for Plan, reader for review/exploration.
 The test engineer may request an approved host escape. Read-only subagents
 strip `question` and `workspace_approve` while keeping web and `skill` tools,
 and the sandbox configuration hard-denies `automation_*`, `generate_image`, and
@@ -356,12 +356,20 @@ OpenCode data/state, Codex and Claude history, credential directories and kit
 private records are masked using both default and resolved XDG locations, and
 skills located inside those protected directories (`~/.claude/skills`,
 `~/.config/opencode/skills`, etc.) are stripped from the skill list so agents do
-not trigger permission failures trying to read them. Existing plugins retain
-host authority. Web tools are allowed by default. Project `.env` is readable to
-`sandbox_shell` scripts and tests; native `.env` reads and direct `grep` targets
-on `.env` files are denied (while `.gitignore` excludes ignored `.env` files
-from repo-wide `grep`). This is not a whole-agent sandbox or complete secret
-vault. Approved escapes run with your full user authority. Host processes under
+not trigger permission failures trying to read them. When OpenCode starts a
+`-w` / `--worktree` session, only that session's verified back-linked git
+worktree under `<dataDir>/worktree/` is carved out for native file tools and
+mounted into `sandbox_shell`, while `opencode.db`, logs, snapshots, credentials,
+and sibling worktrees remain denied and masked. Existing plugins retain
+host authority. Web tools (`webfetch` and `websearch`) are allowed by default for
+interactive roles, while headless `worker` denies both. Project `.env` is
+readable to `sandbox_shell` scripts and tests; native `.env` reads and direct
+`grep` targets on `.env` files are denied (while `.gitignore` excludes ignored
+`.env` files from repo-wide `grep`). Because `sandbox_shell` can read `.env`
+for tests and interactive roles keep `webfetch`, a prompt-injected interactive
+agent could pass `.env` values in a fetched URL; `worker` closes that web path
+for headless runs, and this setup is not a whole-agent sandbox or complete
+secret vault. Approved escapes run with your full user authority. Host processes under
 your user can access scratch; keep secrets out of it.
 
 Workspace roots, the command's current directory, and existing nested config

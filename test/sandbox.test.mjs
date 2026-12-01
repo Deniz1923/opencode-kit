@@ -504,3 +504,52 @@ test('spawnProcess reports dynamic maxLogBytes cap in truncated log notice', asy
   const text = fs.readFileSync(logFile, 'utf8');
   assert.match(text, /\[log truncated at 512 bytes\]/);
 });
+
+test('verified OpenCode worktrees run in bwrap while masking opencode.db and sibling worktrees and locking .git', async t => {
+  const o = fixture(t);
+  const dataHome = path.join(o.root, 'xdg-data');
+  const dataDir = path.join(dataHome, 'opencode');
+  const repo = path.join(o.root, 'repo');
+  const wt = path.join(dataDir, 'worktree/deadbeef/active-wt');
+  const siblingWt = path.join(dataDir, 'worktree/deadbeef/sibling-wt');
+  const forgedWt = path.join(dataDir, 'worktree/deadbeef/forged-wt');
+  fs.mkdirSync(repo, { recursive: true });
+  fs.mkdirSync(path.dirname(wt), { recursive: true });
+  fs.mkdirSync(siblingWt, { recursive: true });
+  fs.mkdirSync(forgedWt, { recursive: true });
+  fs.writeFileSync(path.join(dataDir, 'opencode.db'), 'SYNTHETIC-DB-SECRET');
+  fs.writeFileSync(path.join(siblingWt, 'secret.txt'), 'SIBLING-WT-SECRET');
+  fs.writeFileSync(path.join(forgedWt, 'note.txt'), 'FORGED-WT');
+
+  execFileSync('git', ['init', '-q', repo]);
+  execFileSync('git', ['-C', repo, 'config', 'user.email', 't@t']);
+  execFileSync('git', ['-C', repo, 'config', 'user.name', 't']);
+  fs.writeFileSync(path.join(repo, 'tracked.txt'), 'hello\n');
+  execFileSync('git', ['-C', repo, 'add', '.']);
+  execFileSync('git', ['-C', repo, 'commit', '-q', '-m', 'init']);
+  execFileSync('git', ['-C', repo, 'worktree', 'add', '-q', '--detach', wt]);
+
+  const env = { ...process.env, XDG_DATA_HOME: dataHome };
+  const r = await runSandbox({
+    ...o, workspace: wt, env,
+    command: [
+      'printf hello-wt > new.txt',
+      'git status --short',
+      '! touch .git 2>/dev/null',
+      `! test -e ${q(path.join(dataDir, 'opencode.db'))}`,
+      `! test -e ${q(path.join(siblingWt, 'secret.txt'))}`,
+    ].join(' && '),
+  });
+  assert.equal(r.exit_code, 0, r.content);
+  assert.equal(fs.readFileSync(path.join(wt, 'new.txt'), 'utf8'), 'hello-wt');
+
+  const planner = await runSandbox({
+    ...o, workspace: wt, env, readOnly: true, writablePaths: ['docs/superpowers/plans'],
+    command: 'printf plan-ok > docs/superpowers/plans/p.md && ! touch other.txt 2>/dev/null',
+  });
+  assert.equal(planner.exit_code, 0, planner.content);
+  assert.equal(fs.readFileSync(path.join(wt, 'docs/superpowers/plans/p.md'), 'utf8'), 'plan-ok');
+
+  const forged = await runSandbox({ ...o, workspace: forgedWt, env, command: 'pwd' });
+  assert.notEqual(forged.exit_code, 0);
+});

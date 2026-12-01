@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { runSandbox, runProcess, inside, activePlaceholders } from './sandbox.mjs';
 import { createJobManager } from './jobs.mjs';
-import { loadPolicy, agentAccess, canEdit, isProjectConfigEdit, canonicalTarget, scratchPath, policyPaths, privatePaths, exceedsAccess, intersectAccess } from './policy.mjs';
+import { loadPolicy, agentAccess, canEdit, isProjectConfigEdit, canonicalTarget, scratchPath, policyPaths, privatePaths, exceedsAccess, intersectAccess, opencodeDataDirs, findOpencodeWorktree } from './policy.mjs';
 import { deniedAction, workflowPermissions } from './workflow-policy.mjs';
 import { workspaceStore } from './workspaces.mjs';
 
@@ -99,7 +99,14 @@ function validateTimeout(timeout) {
   }
 }
 
-async function containsSensitiveSymlink(rootDir, sensitive, maxEntries = 25000, concurrency = 16) {
+function isSensitivePath(target, sensitive, { search = false, approvedWorktrees = [], dataDirs = [] } = {}) {
+  const candidates = approvedWorktrees.some(wt => inside(target, wt))
+    ? sensitive.filter(p => !dataDirs.includes(p))
+    : sensitive;
+  return candidates.some(p => inside(target, p) || (search && inside(p, target)));
+}
+
+async function containsSensitiveSymlink(rootDir, sensitive, worktreeScope = {}, maxEntries = 25000, concurrency = 16) {
   const rootStat = fs.lstatSync(rootDir, { throwIfNoEntry: false });
   if (!rootStat?.isDirectory()) return false;
   const queue = [rootDir];
@@ -126,7 +133,7 @@ async function containsSensitiveSymlink(rootDir, sensitive, maxEntries = 25000, 
             if (isLink) {
               try {
                 const resolved = canonicalTarget(full);
-                if (sensitive.some(p => inside(resolved, p) || inside(p, resolved))) { found = true; return; }
+                if (isSensitivePath(resolved, sensitive, { search: true, ...worktreeScope })) { found = true; return; }
               } catch { found = true; return; }
             } else if (entry.isDirectory()) {
               queue.push(full);
@@ -206,6 +213,10 @@ export function createPlugin({ policyFile = policyPaths().policy, nativeTempRoot
       const root = fs.realpathSync(ctx.location.project.canonical);
       if (inside(initialDirectory, root) && !inside(os.homedir(), root)) initialWorkspace = root;
     }
+    if (initialWorkspace === initialDirectory) {
+      const wt = findOpencodeWorktree(initialDirectory);
+      if (wt) initialWorkspace = wt.root;
+    }
     async function approvedRecord(sessionID, session) {
       const existing = approvals.readRecord(sessionID);
       if (existing) return existing;
@@ -229,18 +240,33 @@ export function createPlugin({ policyFile = policyPaths().policy, nativeTempRoot
           ceiling = inherited.ceiling;
         }
       }
-      approvals.seed(sessionID, inherited?.roots ?? [initialWorkspace], ceiling);
+      let roots = inherited?.roots ?? [initialWorkspace];
+      if (!inherited && session?.location?.directory) {
+        try {
+          const sessionDir = fs.realpathSync(session.location.directory);
+          const wt = findOpencodeWorktree(sessionDir);
+          if (wt && (wt.root === initialWorkspace || wt.repoRoot === initialWorkspace)) {
+            roots = [wt.root];
+          }
+        } catch { /* ignore */ }
+      }
+      approvals.seed(sessionID, roots, ceiling);
       return approvals.readRecord(sessionID);
     }
     if (typeof ctx.skill?.transform === 'function') {
       try {
         const sensitiveSkills = [...privatePaths(), path.dirname(policyFile)].map(canonicalTarget);
+        const dataDirs = opencodeDataDirs();
+        const initialWt = findOpencodeWorktree(initialWorkspace);
         await ctx.skill.transform(draft => {
           if (typeof draft?.list !== 'function' || typeof draft?.remove !== 'function') return;
           for (const skill of draft.list()) {
             if (typeof skill?.path !== 'string' || !path.isAbsolute(skill.path)) continue;
             const target = canonicalTarget(skill.path);
-            if (sensitiveSkills.some(p => inside(target, p))) draft.remove(skill.id);
+            const activeSensitive = initialWt && inside(target, initialWt.root)
+              ? sensitiveSkills.filter(p => !dataDirs.includes(p))
+              : sensitiveSkills;
+            if (activeSensitive.some(p => inside(target, p))) draft.remove(skill.id);
           }
         });
       } catch { /* Skill transform unavailable in minimal test hosts. */ }
@@ -348,7 +374,7 @@ export function createPlugin({ policyFile = policyPaths().policy, nativeTempRoot
         try {
           const rules = agentMeta?.permissions ?? await workflowPermissions(ctx, event.agent);
           const denied = action => deniedAction(rules, action);
-          for (const name of ['shell', 'sandbox_shell', 'sandbox_job', 'shell_unsandboxed', 'subagent', 'skill', 'execute', 'question', 'workspace_approve', 'generate_image', 'generate_video']) {
+          for (const name of ['shell', 'sandbox_shell', 'sandbox_job', 'shell_unsandboxed', 'subagent', 'skill', 'execute', 'question', 'workspace_approve', 'webfetch', 'websearch', 'generate_image', 'generate_video']) {
             if (name in event.tools && denied(name)) delete event.tools[name];
           }
           for (const name of Object.keys(event.tools)) {
@@ -384,13 +410,17 @@ export function createPlugin({ policyFile = policyPaths().policy, nativeTempRoot
         rememberAgent(event.sessionID, actingAgent);
         const access = effectiveAccess(policy, actingAgent, scope);
         const sensitive = [...privatePaths(), path.dirname(policyFile)].map(canonicalTarget);
+        const dataDirs = opencodeDataDirs();
+        const approvedWorktrees = scope.roots.filter(r => findOpencodeWorktree(r)?.root === r);
+        const targetIsSensitive = (target, { search = false } = {}) =>
+          isSensitivePath(target, sensitive, { search, approvedWorktrees, dataDirs });
         if (event.action === 'external_directory') {
           const targets = (event.resources ?? []).map(r => {
             if (typeof r !== 'string' || !r || r === '*') return null;
             const raw = r.endsWith('/*') ? (r.slice(0, -2) || '/') : r;
             return canonicalTarget(path.resolve(scope.directory, raw));
           });
-          if (targets.length && targets.every(target => target && !sensitive.some(p => inside(target, p))
+          if (targets.length && targets.every(target => target && !targetIsSensitive(target)
             && (inside(target, '/tmp') || scope.roots.some(root => inside(target, root))))) event.effect = 'allow';
         } else if (['read', 'grep', 'glob'].includes(event.action)) {
           const search = event.action !== 'read';
@@ -398,7 +428,7 @@ export function createPlugin({ policyFile = policyPaths().policy, nativeTempRoot
             : (event.resources ?? []).map(r => canonicalTarget(path.resolve(scope.directory, r)));
           const isDirectEnv = event.action === 'grep' && targets.some(target =>
             /(?:^|\/)\.env(?:\..+)?$/i.test(target) && !/\.env\.example$/i.test(target));
-          if (!targets.length || targets.some(target => sensitive.some(p => inside(target, p) || (search && inside(p, target))))) {
+          if (!targets.length || targets.some(target => targetIsSensitive(target, { search }))) {
             const claudeSkills = canonicalTarget(path.join(os.homedir(), '.claude', 'skills'));
             const isClaudeSkills = targets.length && targets.some(target => inside(target, claudeSkills));
             event.effect = 'deny';
@@ -408,7 +438,7 @@ export function createPlugin({ policyFile = policyPaths().policy, nativeTempRoot
           } else if (isDirectEnv) {
             event.effect = 'deny';
             event.message = 'Direct grep on .env files is denied; run scripts or tests inside sandbox_shell when they need project .env values.';
-          } else if (search && await containsSensitiveSymlink(targets[0], sensitive)) {
+          } else if (search && await containsSensitiveSymlink(targets[0], sensitive, { approvedWorktrees, dataDirs })) {
             event.effect = 'deny';
             event.message = 'Search directory contains a symlink into a protected private path. Remove the symlink or narrow the search path.';
           } else if (!search) {
@@ -445,7 +475,7 @@ export function createPlugin({ policyFile = policyPaths().policy, nativeTempRoot
           const denied = !event.resources?.length || event.resources.some(resource => {
             const target = canonicalTarget(path.resolve(scope.directory, resource));
             const paths = policyPaths();
-            if (sensitive.some(p => inside(target, p)) || inside(target, paths.store)) return true;
+            if (targetIsSensitive(target) || inside(target, canonicalTarget(paths.store))) return true;
             if (access.profile === 'workspace-write' && isNativeTemp(target) && target !== nativeTempRoot
               && !inside(target, scratchRoot) && !inside(scratchRoot, target)
               && canEdit(access, target, { workspace: nativeTempRoot, scratch: scratchRoot })) return false;

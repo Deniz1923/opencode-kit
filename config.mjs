@@ -112,6 +112,8 @@ export function migrateConfig(input, { home = os.homedir(), pluginPath = INSTALL
     if (access.escape === 'deny') additions.push({ action: 'shell_unsandboxed', resource: '*', effect: 'deny' });
     agent.permissions = enforce(agent.permissions, additions); out.agents[id] = agent;
   }
+  const dataDirs = [...new Set([path.join(home, '.local/share/opencode'), paths.dataDir].filter(Boolean))];
+  const dataDirSet = new Set(dataDirs);
   const additions = [
     { action: 'shell', resource: '*', effect: 'deny' },
     { action: 'sandbox_shell', resource: '*', effect: 'allow' },
@@ -124,13 +126,21 @@ export function migrateConfig(input, { home = os.homedir(), pluginPath = INSTALL
     { action: 'automation_*', resource: '*', effect: 'deny' },
     { action: 'generate_image', resource: '*', effect: 'deny' },
     { action: 'generate_video', resource: '*', effect: 'deny' },
+    ...dataDirs.flatMap(dir => [
+      { action: 'read', resource: dir, effect: 'deny' },
+      { action: 'edit', resource: dir, effect: 'deny' },
+      { action: 'read', resource: dir + '/**', effect: 'deny' },
+      { action: 'edit', resource: dir + '/**', effect: 'deny' },
+      { action: 'read', resource: path.join(dir, 'worktree/**'), effect: 'allow' },
+      { action: 'edit', resource: path.join(dir, 'worktree/**'), effect: 'allow' },
+    ]),
     { action: 'read', resource: '*.env', effect: 'deny' },
     { action: 'read', resource: '*.env.*', effect: 'deny' },
     { action: 'read', resource: '*.env.example', effect: 'allow' },
     ...['**/opencode.json', '**/opencode.jsonc', '**/.opencode/**', '**/.agents/**', '**/.claude/**', '**/.mcp.json'].map(resource => ({ action: 'edit', resource, effect: 'ask' })),
   ];
   const sensitive = ['.ssh', '.aws', '.gnupg', '.config/gh', '.docker', '.kube', '.azure', '.config/gcloud',
-    '.local/share/opencode', '.local/state/opencode', '.codex', '.claude'];
+    '.local/state/opencode', '.codex', '.claude'];
   for (const name of sensitive) for (const action of ['read', 'edit']) {
     additions.push({ action, resource: path.join(home, name, '**'), effect: 'deny' });
   }
@@ -141,7 +151,7 @@ export function migrateConfig(input, { home = os.homedir(), pluginPath = INSTALL
   for (const name of immutable) additions.push({ action: 'edit', resource: name + '/**', effect: 'deny' });
   const privateHistory = [paths.kitConfig + '/**', paths.state ?? path.join(paths.store, 'state.json')];
   for (const resource of privateHistory) additions.push({ action: 'read', resource, effect: 'deny' });
-  const privateLocations = [...new Set([...privatePaths(home, {}), paths.configDir, paths.dataDir, paths.stateDir, paths.kitConfig, paths.state].filter(Boolean))];
+  const privateLocations = [...new Set([...privatePaths(home, {}), paths.configDir, paths.stateDir, paths.kitConfig, paths.state].filter(v => v && !dataDirSet.has(v)))];
   for (const location of privateLocations) for (const resource of [location, location+'/**']) {
     additions.push({action:'read',resource,effect:'deny'}, {action:'edit',resource,effect:'deny'});
   }
@@ -172,7 +182,10 @@ if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.ar
   if (!input) throw new Error('Usage: node config.mjs --input FILE [--output FILE] [--plugin DIR]');
   const output = option('--output');
   if (output && path.resolve(output) === path.resolve(input)) throw new Error('Refusing to overwrite the input config; generate and review a separate file');
-  const result = migrateConfig(JSON.parse(fs.readFileSync(input, 'utf8')), { pluginPath: option('--plugin') ?? INSTALL_DIR });
+  const result = migrateConfig(JSON.parse(fs.readFileSync(input, 'utf8')), {
+    pluginPath: option('--plugin') ?? INSTALL_DIR,
+    paths: policyPaths(os.homedir(), process.env),
+  });
   const text = JSON.stringify(result, null, 2) + '\n';
   if (output) fs.writeFileSync(output, text, { mode: 0o600 });
   else process.stdout.write(text);

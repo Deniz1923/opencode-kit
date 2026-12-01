@@ -138,3 +138,62 @@ export function isProjectConfigEdit(target, workspace) {
   const parts = path.relative(workspace, target).split(path.sep);
   return !parts.some(p => GIT_RESERVED.has(p)) && parts.some(p => CONFIG_RESERVED.has(p));
 }
+function readSafeSmallText(file) {
+  let fd;
+  try {
+    fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+    const st = fs.fstatSync(fd);
+    if (!st.isFile() || st.uid !== process.getuid() || st.size > 4096) return null;
+    return fs.readFileSync(fd, 'utf8').trim();
+  } catch { return null; }
+  finally { if (fd !== undefined) try { fs.closeSync(fd); } catch { /* ignore */ } }
+}
+export function opencodeDataDirs(home = os.homedir(), env = process.env) {
+  return [...new Set([path.join(home, '.local/share/opencode'), policyPaths(home, env).dataDir].filter(Boolean).map(canonicalTarget))];
+}
+export function findOpencodeWorktree(dir, home = os.homedir(), env = process.env) {
+  let real;
+  try { real = canonicalTarget(dir); }
+  catch { return null; }
+  const dataDir = opencodeDataDirs(home, env).find(d => {
+    const wtBase = path.join(d, 'worktree');
+    return inside(real, wtBase) && real !== wtBase;
+  });
+  if (!dataDir) return null;
+  const wtBase = path.join(dataDir, 'worktree');
+  const priv = privatePaths(home, env).map(canonicalTarget);
+  let current = real;
+  while (current !== wtBase) {
+    const dotGit = path.join(current, '.git');
+    let st;
+    try { st = fs.lstatSync(dotGit); }
+    catch (error) {
+      if (error.code === 'ENOENT' || error.code === 'ENOTDIR') {
+        const parent = path.dirname(current);
+        if (parent === current) break;
+        current = parent;
+        continue;
+      }
+      return null;
+    }
+    if (st.isSymbolicLink() || !st.isFile() || st.uid !== process.getuid() || st.size > 4096) return null;
+    const rawGit = readSafeSmallText(dotGit);
+    const match = rawGit && /^gitdir:\s*(.+)$/.exec(rawGit);
+    if (!match) return null;
+    let gitdir, commonDir;
+    try {
+      gitdir = fs.realpathSync(path.resolve(current, match[1].trim()));
+      if (!fs.statSync(gitdir).isDirectory() || path.basename(path.dirname(gitdir)) !== 'worktrees') return null;
+      const backText = readSafeSmallText(path.join(gitdir, 'gitdir'));
+      if (!backText || canonicalTarget(path.resolve(gitdir, backText)) !== canonicalTarget(dotGit)) return null;
+      const commonText = readSafeSmallText(path.join(gitdir, 'commondir'));
+      if (!commonText) return null;
+      commonDir = fs.realpathSync(path.resolve(gitdir, commonText));
+      if (!fs.statSync(commonDir).isDirectory()) return null;
+    } catch { return null; }
+    const repoRoot = path.dirname(commonDir);
+    if (priv.some(p => inside(gitdir, p) || inside(commonDir, p) || inside(repoRoot, p))) return null;
+    return { root: current, dataDir, repoRoot, gitdir, commonDir };
+  }
+  return null;
+}

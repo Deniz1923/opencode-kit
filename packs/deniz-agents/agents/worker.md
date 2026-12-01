@@ -13,7 +13,9 @@
     { "action": "*goal*", "resource": "*", "effect": "deny" },
     { "action": "todo*", "resource": "*", "effect": "deny" },
     { "action": "opencode_worktree_create", "resource": "*", "effect": "deny" },
-    { "action": "opencode_worktree_remove", "resource": "*", "effect": "deny" }
+    { "action": "opencode_worktree_remove", "resource": "*", "effect": "deny" },
+    { "action": "webfetch", "resource": "*", "effect": "deny" },
+    { "action": "websearch", "resource": "*", "effect": "deny" }
   ]
 }
 ---

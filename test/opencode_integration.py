@@ -1058,7 +1058,7 @@ class AgentIntegration(unittest.TestCase):
         self.assertEqual((self.project / 'worker-out.txt').read_text(), 'WORKER_OK')
         w_names = {t['function']['name'] for r in self.model.requests if r.get('tools') for t in r['tools']}
         self.assertTrue({'read', 'edit', 'write', 'sandbox_shell', 'sandbox_job', 'skill'} <= w_names, w_names)
-        self.assertFalse({'execute', 'subagent', 'question', 'workspace_approve', 'shell_unsandboxed', 'generate_image', 'automation_create'} & w_names, w_names)
+        self.assertFalse({'execute', 'subagent', 'question', 'workspace_approve', 'shell_unsandboxed', 'webfetch', 'websearch', 'generate_image', 'automation_create'} & w_names, w_names)
 
         marker = self.root / 'worker-escape-blocked'
         self.model.tool = 'shell_unsandboxed'
@@ -1068,6 +1068,62 @@ class AgentIntegration(unittest.TestCase):
         _, prompts = self.finish(sid_w2, decision='once')
         self.assertFalse(prompts)
         self.assertFalse(marker.exists())
+
+    def test_opencode_run_w_worktree_works_with_worker_and_masks_data_dir(self):
+        self.config(agent='build')
+        target = self.host.config / 'opencode.json'
+        cfg = json.loads(target.read_text())
+        pack = json.loads(subprocess.run(['node', '--input-type=module', '-e',
+            'import {readAgentPack} from "./kit/packs.mjs"; console.log(JSON.stringify(readAgentPack("./packs/deniz-agents").agents));'],
+            cwd=ROOT, capture_output=True, text=True, check=True).stdout)
+        cfg['agents']['worker'] = pack['deniz/worker']
+        target.write_text(json.dumps(cfg))
+        subprocess.run(['node', str(ROOT / 'config.mjs'), '--input', str(target), '--output', str(self.root / 're-wt.json')],
+                       env=self.host.env, check=True)
+        target.write_text((self.root / 're-wt.json').read_text())
+        pf = self.root / 'xdg-config/opencode-kit/policy.json'
+        pol = json.loads(pf.read_text())
+        pol['agents']['worker'] = {'profile': 'workspace-write', 'shell': True, 'escape': 'deny'}
+        pf.write_text(json.dumps(pol))
+
+        subprocess.run(['git', '-C', str(self.project), '-c', 'user.name=T', '-c', 'user.email=t@t',
+                        'commit', '--quiet', '--allow-empty', '-m', 'init'], check=True)
+        data_dir = Path(self.host.env['XDG_DATA_HOME']) / 'opencode'
+        data_dir.mkdir(parents=True, exist_ok=True)
+        db_file = data_dir / 'opencode.db'
+        secret_file = data_dir / 'private-sentinel.txt'
+        secret_file.write_text('PRIVATE-DATA-SENTINEL')
+        sibling_wt = data_dir / 'worktree/deadbeef/sibling-wt'
+        sibling_wt.mkdir(parents=True, exist_ok=True)
+        sibling_file = sibling_wt / 'secret.txt'
+        sibling_file.write_text('SIBLING-WORKTREE-SENTINEL')
+
+        step = {'i': 0}
+
+        def reply(body):
+            if 'Reply with only the title.' in str(body.get('messages', [])):
+                return 'wt'
+            if step['i'] == 0:
+                step['i'] = 1
+                return 'write', {'path': 'hello.txt', 'content': 'HELLO\n'}
+            if step['i'] == 1:
+                step['i'] = 2
+                return 'sandbox_shell', {'command': f'cat hello.txt && ! test -e "{db_file}" && ! test -e "{secret_file}" && ! test -e "{sibling_file}"'}
+            last = str(body.get('messages', [])[-1].get('content', ''))
+            return 'WT_DONE' if '[exit_code: 0]' in last and 'HELLO' in last else f'WT_FAILED:{last}'
+
+        self.model.reply = reply
+        proc = subprocess.run(
+            ['opencode', 'run', '-w', '--archived', '--title', 'wt-test', '--standalone', '--agent', 'worker', 'Create hello.txt'],
+            cwd=self.project, env=self.host.env, capture_output=True, text=True, timeout=30,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr + '\n' + proc.stdout)
+        self.assertIn('WT_DONE', proc.stdout)
+        wt_dirs = [p for p in (data_dir / 'worktree').glob('*/*') if p.is_dir() and p != sibling_wt]
+        self.assertEqual(len(wt_dirs), 1, wt_dirs)
+        self.assertEqual((wt_dirs[0] / 'hello.txt').read_text(), 'HELLO\n')
+        w_tools = {t['function']['name'] for r in self.model.requests if r.get('tools') for t in r['tools']}
+        self.assertFalse({'webfetch', 'websearch'} & w_tools, w_tools)
 
 
 if __name__ == '__main__':

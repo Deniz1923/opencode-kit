@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
+import { execFileSync } from 'node:child_process';
 import { createPlugin } from '../index.js';
 import { policyPaths } from '../policy.mjs';
 import { workspaceStore } from '../workspaces.mjs';
@@ -714,4 +715,88 @@ test('plugin removes private-path skills in skill.transform and gives non-retryi
   assert.equal(readEvent.effect, 'deny');
   assert.match(readEvent.message, /OPENCODE_DISABLE_CLAUDE_CODE_SKILLS=1/);
   assert.match(readEvent.message, /Do not retry/i);
+});
+
+test('plugin strips agent-denied webfetch/websearch and permits verified OpenCode worktrees while blocking dataDir and sibling worktrees', async t => {
+  const prevXdgData = process.env.XDG_DATA_HOME;
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'oc-plugin-wt-'));
+  t.after(() => {
+    if (prevXdgData === undefined) delete process.env.XDG_DATA_HOME;
+    else process.env.XDG_DATA_HOME = prevXdgData;
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+  const dataHome = path.join(root, 'xdg-data');
+  process.env.XDG_DATA_HOME = dataHome;
+  const dataDir = path.join(dataHome, 'opencode');
+  const repo = path.join(root, 'repo');
+  const wt = path.join(dataDir, 'worktree/abc123/worker-wt');
+  const siblingWt = path.join(dataDir, 'worktree/abc123/sibling-wt');
+  fs.mkdirSync(repo, { recursive: true });
+  fs.mkdirSync(path.dirname(wt), { recursive: true });
+  fs.mkdirSync(siblingWt, { recursive: true });
+  fs.writeFileSync(path.join(dataDir, 'opencode.db'), 'DB-SECRET');
+  fs.writeFileSync(path.join(siblingWt, 'other.txt'), 'SIBLING-SECRET');
+
+  execFileSync('git', ['init', '-q', repo]);
+  execFileSync('git', ['-C', repo, 'config', 'user.email', 't@t']);
+  execFileSync('git', ['-C', repo, 'config', 'user.name', 't']);
+  fs.writeFileSync(path.join(repo, 'app.js'), 'export const x = 1;\n');
+  execFileSync('git', ['-C', repo, 'add', '.']);
+  execFileSync('git', ['-C', repo, 'commit', '-q', '-m', 'init']);
+  execFileSync('git', ['-C', repo, 'worktree', 'add', '-q', '--detach', wt]);
+
+  fs.mkdirSync(path.join(root, 'config'));
+  const policyFile = path.join(root, 'config/policy.json');
+  fs.writeFileSync(policyFile, JSON.stringify({
+    schemaVersion: 1, scratchRoot: path.join(root, 'scratch'),
+    agents: { worker: { profile: 'workspace-write', shell: true, escape: 'deny' } },
+  }), { mode: 0o600 });
+
+  const hooks = new Map();
+  const plugin = createPlugin({ policyFile });
+  const teardown = await plugin.setup({
+    location: { directory: wt, project: { canonical: repo } },
+    agent: { get: async () => ({ mode: 'primary', permissions: [{ action: 'webfetch', resource: '*', effect: 'deny' }, { action: 'websearch', resource: '*', effect: 'deny' }] }) },
+    session: { get: async () => ({ id: 'ses_wt', location: { directory: wt } }), hook: async (n, fn) => hooks.set('session:' + n, fn) },
+    permission: { hook: async (n, fn) => hooks.set(n, fn), assert: async () => {} },
+    tool: { transform: async () => {} },
+  });
+  t.after(() => teardown?.());
+
+  const wtTools = { read: {}, edit: {}, write: {}, sandbox_shell: {}, webfetch: {}, websearch: {} };
+  await hooks.get('session:context')({ sessionID: 'ses_wt', agent: 'worker', system: [], messages: [], tools: wtTools });
+  assert.deepEqual(Object.keys(wtTools).sort(), ['edit', 'read', 'sandbox_shell', 'write']);
+
+  const evaluate = hooks.get('evaluate');
+  const writeOwn = { action: 'edit', effect: 'allow', agent: 'worker', sessionID: 'ses_wt', resources: ['hello.txt'] };
+  await evaluate(writeOwn);
+  assert.equal(writeOwn.effect, 'allow');
+
+  const editGit = { action: 'edit', effect: 'allow', agent: 'worker', sessionID: 'ses_wt', resources: ['.git'] };
+  await evaluate(editGit);
+  assert.equal(editGit.effect, 'deny');
+
+  const editCfg = { action: 'edit', effect: 'allow', agent: 'worker', sessionID: 'ses_wt', resources: ['opencode.json'] };
+  await evaluate(editCfg);
+  assert.equal(editCfg.effect, 'ask');
+
+  const grepOwn = { action: 'grep', effect: 'allow', agent: 'worker', sessionID: 'ses_wt', resources: ['x'], metadata: { path: wt } };
+  await evaluate(grepOwn);
+  assert.equal(grepOwn.effect, 'allow');
+
+  for (const [action, target] of [
+    ['read', path.join(dataDir, 'opencode.db')],
+    ['edit', path.join(dataDir, 'opencode.db')],
+    ['read', path.join(siblingWt, 'other.txt')],
+    ['edit', path.join(siblingWt, 'other.txt')],
+  ]) {
+    const ev = { action, effect: 'allow', agent: 'worker', sessionID: 'ses_wt', resources: [target] };
+    await evaluate(ev);
+    assert.equal(ev.effect, 'deny', `${action} on ${target} should be denied`);
+  }
+
+  fs.symlinkSync(path.join(siblingWt, 'other.txt'), path.join(wt, 'leak-link'));
+  const grepSym = { action: 'grep', effect: 'allow', agent: 'worker', sessionID: 'ses_wt', resources: ['SIBLING'], metadata: { path: wt } };
+  await evaluate(grepSym);
+  assert.equal(grepSym.effect, 'deny');
 });

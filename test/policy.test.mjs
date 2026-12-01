@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
-import { validatePolicy, loadPolicy, agentAccess, canEdit, isProjectConfigEdit, policyPaths, canonicalTarget, exceedsAccess, intersectAccess } from '../policy.mjs';
+import { execFileSync } from 'node:child_process';
+import { validatePolicy, loadPolicy, agentAccess, canEdit, isProjectConfigEdit, policyPaths, canonicalTarget, exceedsAccess, intersectAccess, opencodeDataDirs, findOpencodeWorktree } from '../policy.mjs';
 
 const policy = { schemaVersion: 1, scratchRoot: '/tmp/opencode/sandbox', agents: {
   build: { profile: 'workspace-write', shell: true, escape: 'ask' },
@@ -105,4 +106,56 @@ test('exceedsAccess and intersectAccess enforce monotonic privilege ceilings', (
   assert.deepEqual(intersectAccess(writer, reader), reader);
   assert.deepEqual(intersectAccess(testEng, planner), { profile: 'read-only', shell: true, escape: 'deny', planningRoots: [] });
   assert.deepEqual(intersectAccess(planner, narrowPlanner), narrowPlanner);
+});
+
+test('findOpencodeWorktree verifies real git worktrees under opencode dataDir and rejects forged or private ones', t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'oc-wt-policy-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const home = path.join(root, 'home');
+  const dataHome = path.join(root, 'xdg-data');
+  const dataDir = path.join(dataHome, 'opencode');
+  const repo = path.join(root, 'repo');
+  const wt = path.join(dataDir, 'worktree/abc123/sweet-fox');
+  fs.mkdirSync(home, { recursive: true });
+  fs.mkdirSync(path.dirname(wt), { recursive: true });
+  fs.mkdirSync(repo, { recursive: true });
+  execFileSync('git', ['init', '-q', repo]);
+  execFileSync('git', ['-C', repo, 'config', 'user.email', 't@t']);
+  execFileSync('git', ['-C', repo, 'config', 'user.name', 't']);
+  fs.writeFileSync(path.join(repo, 'a.txt'), 'hi\n');
+  execFileSync('git', ['-C', repo, 'add', '.']);
+  execFileSync('git', ['-C', repo, 'commit', '-q', '-m', 'init']);
+  execFileSync('git', ['-C', repo, 'worktree', 'add', '-q', '--detach', wt]);
+
+  const env = { XDG_DATA_HOME: dataHome };
+  assert.ok(opencodeDataDirs(home, env).includes(fs.realpathSync(dataDir)));
+  const found = findOpencodeWorktree(wt, home, env);
+  assert.ok(found);
+  assert.equal(found.root, fs.realpathSync(wt));
+  assert.equal(found.repoRoot, fs.realpathSync(repo));
+  assert.equal(found.dataDir, fs.realpathSync(dataDir));
+
+  const nested = path.join(wt, 'sub/file.txt');
+  assert.equal(findOpencodeWorktree(nested, home, env)?.root, fs.realpathSync(wt));
+
+  const emptyDir = path.join(dataDir, 'worktree/abc123/no-git');
+  fs.mkdirSync(emptyDir, { recursive: true });
+  assert.equal(findOpencodeWorktree(emptyDir, home, env), null);
+
+  const forgedBack = path.join(dataDir, 'worktree/abc123/forged');
+  fs.mkdirSync(forgedBack, { recursive: true });
+  fs.writeFileSync(path.join(forgedBack, '.git'), `gitdir: ${found.gitdir}\n`);
+  assert.equal(findOpencodeWorktree(forgedBack, home, env), null);
+
+  const privRepo = path.join(home, '.ssh/secret-repo');
+  const privWt = path.join(dataDir, 'worktree/abc123/priv-wt');
+  fs.mkdirSync(privRepo, { recursive: true });
+  execFileSync('git', ['init', '-q', privRepo]);
+  execFileSync('git', ['-C', privRepo, 'config', 'user.email', 't@t']);
+  execFileSync('git', ['-C', privRepo, 'config', 'user.name', 't']);
+  fs.writeFileSync(path.join(privRepo, 'k'), 's\n');
+  execFileSync('git', ['-C', privRepo, 'add', '.']);
+  execFileSync('git', ['-C', privRepo, 'commit', '-q', '-m', 'init']);
+  execFileSync('git', ['-C', privRepo, 'worktree', 'add', '-q', '--detach', privWt]);
+  assert.equal(findOpencodeWorktree(privWt, home, env), null);
 });

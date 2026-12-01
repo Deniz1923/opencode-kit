@@ -171,3 +171,37 @@ test('explicit escape and planning-root overrides are honored without split-brai
   assert.ok(!c.agents.debugger.permissions.some(r => r.action === 'shell_unsandboxed' && r.effect === 'deny'));
   assert.ok(c.agents.plan.permissions.some(r => r.action === 'edit' && r.resource === 'docs/designs/**' && r.effect === 'allow'));
 });
+
+test('opencode worktree allow rules follow dataDir denies, precede .env/config guards, and remain idempotent', () => {
+  const paths = {
+    home: '/home/test',
+    configDir: '/home/test/.config/opencode',
+    kitConfig: '/home/test/.config/opencode-kit',
+    policy: '/home/test/.config/opencode-kit/policy.json',
+    store: '/home/test/.local/share/opencode-kit',
+    state: '/home/test/.local/share/opencode-kit/state.json',
+    dataDir: '/custom/data/opencode',
+    stateDir: '/home/test/.local/state/opencode',
+    cacheDir: '/home/test/.cache/opencode',
+  };
+  const customOpts = { home: '/home/test', pluginPath: '/home/test/addons/sandbox', paths };
+  const once = migrateConfig(source, customOpts);
+  for (const dataDir of ['/home/test/.local/share/opencode', '/custom/data/opencode']) {
+    for (const action of ['read', 'edit']) {
+      const denyAll = once.permissions.findIndex(r => r.action === action && r.resource === dataDir + '/**' && r.effect === 'deny');
+      const allowWt = once.permissions.findIndex(r => r.action === action && r.resource === path.join(dataDir, 'worktree/**') && r.effect === 'allow');
+      assert.ok(denyAll >= 0, `missing ${action} deny for ${dataDir}`);
+      assert.ok(allowWt > denyAll, `expected ${action} allow for worktree after ${dataDir} deny`);
+      assert.equal(once.permissions.findLastIndex(r => r.action === action && r.resource === dataDir + '/**' && r.effect === 'deny'), denyAll);
+    }
+  }
+  const readWt = once.permissions.findIndex(r => r.action === 'read' && r.resource === '/custom/data/opencode/worktree/**' && r.effect === 'allow');
+  const readEnv = once.permissions.findIndex(r => r.action === 'read' && r.resource === '*.env' && r.effect === 'deny');
+  const editWt = once.permissions.findIndex(r => r.action === 'edit' && r.resource === '/custom/data/opencode/worktree/**' && r.effect === 'allow');
+  const editJsonAsk = once.permissions.findIndex(r => r.action === 'edit' && r.resource === '**/opencode.json' && r.effect === 'ask');
+  const editCfgDeny = once.permissions.findIndex(r => r.action === 'edit' && r.resource === '/home/test/.config/opencode/**' && r.effect === 'deny');
+  assert.ok(readEnv > readWt);
+  assert.ok(editJsonAsk > editWt);
+  assert.ok(editCfgDeny > editJsonAsk);
+  assert.deepEqual(migrateConfig(once, customOpts), once);
+});
