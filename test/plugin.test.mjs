@@ -691,10 +691,11 @@ test('workspaceStore recovers dead-PID lock and session.deleted removes approval
   assert.equal(store.read('ses_lock'), undefined);
 });
 
-test('plugin removes private-path skills in skill.transform and gives non-retrying guidance on ~/.claude/skills reads', async t => {
+test('plugin keeps ~/.claude/skills skills readable and still strips other private-path skills', async t => {
   const h = host(t);
   const skills = new Map([
     ['claude-only', { id: 'claude-only', path: path.join(os.homedir(), '.claude', 'skills', 'claude-only', 'SKILL.md') }],
+    ['history', { id: 'history', path: path.join(os.homedir(), '.claude', 'projects', 'x', 'SKILL.md') }],
     ['managed', { id: 'managed', path: '/tmp/managed-skills/brainstorming/SKILL.md' }],
   ]);
   h.ctx.skill = {
@@ -705,16 +706,18 @@ test('plugin removes private-path skills in skill.transform and gives non-retryi
   };
   const teardown = await h.plugin.setup(h.ctx);
   t.after(() => teardown?.());
-  assert.deepEqual([...skills.keys()], ['managed']);
+  assert.deepEqual([...skills.keys()], ['claude-only', 'managed']);
 
-  const readEvent = {
-    action: 'read', effect: 'allow', agent: 'build', sessionID: 'ses_test',
-    resources: [path.join(os.homedir(), '.claude', 'skills', 'brainstorming', 'SKILL.md')],
+  const skillFile = path.join(os.homedir(), '.claude', 'skills', 'brainstorming', 'SKILL.md');
+  const evaluate = async (action, resource) => {
+    const event = { action, effect: 'allow', agent: 'build', sessionID: 'ses_test', resources: [resource], metadata: {} };
+    await h.hooks.get('evaluate')(event);
+    return event;
   };
-  await h.hooks.get('evaluate')(readEvent);
-  assert.equal(readEvent.effect, 'deny');
-  assert.match(readEvent.message, /OPENCODE_DISABLE_CLAUDE_CODE_SKILLS=1/);
-  assert.match(readEvent.message, /Do not retry/i);
+  assert.notEqual((await evaluate('read', skillFile)).effect, 'deny');
+  assert.equal((await evaluate('read', path.join(os.homedir(), '.claude', 'projects', 'x.jsonl'))).effect, 'deny');
+  assert.equal((await evaluate('read', path.join(os.homedir(), '.claude', 'skills', '..', '.credentials.json'))).effect, 'deny');
+  assert.equal((await evaluate('edit', skillFile)).effect, 'deny');
 });
 
 test('plugin strips agent-denied webfetch/websearch and permits verified OpenCode worktrees while blocking dataDir and sibling worktrees', async t => {

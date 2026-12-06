@@ -107,6 +107,18 @@ test('history and XDG credential locations are masked, including aliases', async
   assert.ok(!r.content.includes('SYNTHETIC-PRIVATE-SENTINEL'), r.content);
 });
 
+test('~/.claude stays masked except its skills, which are readable and read-only', async t => {
+  const o = fixture(t);
+  const secret = path.join(o.home, '.claude/projects/fake'), skill = path.join(o.home, '.claude/skills/demo/SKILL.md');
+  for (const file of [secret, skill]) { fs.mkdirSync(path.dirname(file), {recursive:true}); fs.writeFileSync(file, file === secret ? 'SYNTHETIC-PRIVATE-SENTINEL' : 'SKILL-BODY'); }
+  const r = await runSandbox({...o, env:{...process.env, HOME:o.home},
+    command: 'cat ' + q(skill) + '; echo; cat ' + q(secret) + ' 2>/dev/null; ! touch ' + q(path.join(o.home, '.claude/skills/demo/new')) + '; ! touch ' + q(path.join(o.home, '.claude/new'))});
+  assert.equal(r.exit_code, 0, r.content);
+  assert.ok(r.content.includes('SKILL-BODY'), r.content);
+  assert.ok(!r.content.includes('SYNTHETIC-PRIVATE-SENTINEL'), r.content);
+  assert.ok(!fs.existsSync(path.join(o.home, '.claude/skills/demo/new')));
+});
+
 test('existing nested configuration is read-only and absent nested configuration cannot be created', async t => {
   const o = fixture(t); fs.mkdirSync(path.join(o.workspace, 'sub/.opencode'), {recursive:true});
   fs.writeFileSync(path.join(o.workspace, 'sub/opencode.json'), '{}');

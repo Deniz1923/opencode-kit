@@ -4,7 +4,7 @@ import os from 'node:os';
 import { pathToFileURL } from 'node:url';
 import { INSTALL_DIR } from './sandbox.mjs';
 import { defaultPolicy, explicitlyDenied } from './defaults.mjs';
-import { policyPaths, privatePaths } from './policy.mjs';
+import { policyPaths, privatePaths, readableRoots } from './policy.mjs';
 
 const DROP = new Set(['list', 'todowrite', 'lsp', 'doom_loop']);
 function rules(value) {
@@ -154,6 +154,11 @@ export function migrateConfig(input, { home = os.homedir(), pluginPath = INSTALL
   const privateLocations = [...new Set([...privatePaths(home, {}), paths.configDir, paths.stateDir, paths.kitConfig, paths.state].filter(v => v && !dataDirSet.has(v)))];
   for (const location of privateLocations) for (const resource of [location, location+'/**']) {
     additions.push({action:'read',resource,effect:'deny'}, {action:'edit',resource,effect:'deny'});
+  }
+  // Claude Code skills are readable (never editable) despite the ~/.claude deny.
+  // Added last so it follows the deny rules that cover the same path.
+  for (const root of readableRoots(home)) {
+    additions.push({ action: 'read', resource: root, effect: 'allow' }, { action: 'read', resource: root + '/**', effect: 'allow' });
   }
   out.permissions = enforce(rules(out.permissions ?? out.permission), additions);
   delete out.permission;

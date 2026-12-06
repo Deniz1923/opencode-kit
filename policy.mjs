@@ -94,6 +94,13 @@ export function privatePaths(home = os.homedir(), env = process.env) {
     p.configDir, p.dataDir, p.stateDir, p.kitConfig, p.state,
   ])];
 }
+// Read-only carve-outs inside otherwise private directories. ~/.claude holds
+// Claude Code history and credentials, but its skills directory is user-authored
+// instructions that OpenCode agents may read. Edits and everything else under
+// ~/.claude stay denied.
+export function readableRoots(home = os.homedir()) {
+  return [canonicalTarget(path.join(home, '.claude', 'skills'))];
+}
 export function loadPolicy(file) {
   let fd;
   try {
