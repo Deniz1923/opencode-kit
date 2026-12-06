@@ -4,7 +4,7 @@ import os from 'node:os';
 import { createHash, randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
-import { planningRoot, privatePaths, policyPaths, canonicalTarget, findOpencodeWorktree } from './policy.mjs';
+import { planningRoot, privatePaths, readableRoots, policyPaths, canonicalTarget, findOpencodeWorktree } from './policy.mjs';
 
 export const INSTALL_DIR = path.dirname(fileURLToPath(import.meta.url));
 const SPECIAL_ROOTS = new Set(['/', '/tmp', '/run', '/dev/shm', '/dev', '/proc', '/sys']);
@@ -689,8 +689,15 @@ export async function spawnSandbox({
       if (!fs.existsSync(value)) continue;
       const real = fs.realpathSync(value);
       if (worktreeDataDir && real === worktreeDataDir) continue;
-      if (fs.statSync(real).isDirectory()) args.push('--tmpfs', real, '--remount-ro', real);
-      else args.push('--ro-bind', '/dev/null', real);
+      if (fs.statSync(real).isDirectory()) {
+        args.push('--tmpfs', real);
+        // Re-expose read-only carve-outs (Claude Code skills) before the parent
+        // mask is remounted read-only; the remount does not cover submounts.
+        for (const keep of readableRoots(home)) {
+          if (keep !== real && inside(keep, real) && fs.existsSync(keep)) args.push('--ro-bind', fs.realpathSync(keep), keep);
+        }
+        args.push('--remount-ro', real);
+      } else args.push('--ro-bind', '/dev/null', real);
     }
 
     const childEnv = cleanEnvironment(env, home, scratch);

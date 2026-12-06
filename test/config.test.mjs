@@ -60,6 +60,18 @@ test('global config and implementation denials override project configuration as
   }
 });
 
+test('Claude Code skills are readable but not editable despite the ~/.claude denials', () => {
+  const c = migrateConfig(source, opts), root = '/home/test/.claude/skills';
+  const last = (action, resource) => c.permissions.map((r, i) => r.action === action && r.resource === resource ? i : -1).filter(i => i >= 0).pop();
+  for (const resource of [root, root + '/**']) {
+    const allow = last('read', resource);
+    assert.equal(c.permissions[allow].effect, 'allow');
+    assert.ok(allow > c.permissions.findIndex(r => r.action === 'read' && r.resource === '/home/test/.claude/**' && r.effect === 'deny'));
+    assert.equal(c.permissions.some(r => r.action === 'edit' && r.resource === resource && r.effect === 'allow'), false);
+  }
+  assert.ok(c.permissions.some(r => r.action === 'edit' && r.resource === '/home/test/.claude/**' && r.effect === 'deny'));
+});
+
 test('migration is idempotent and preserves custom V2 settings and policies', () => {
   const once = migrateConfig({ ...source, policies: [{ action: 'provider.use', resource: 'blocked', effect: 'deny' }] }, opts);
   assert.deepEqual(migrateConfig(once, opts), once);

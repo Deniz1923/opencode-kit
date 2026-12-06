@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { runSandbox, runProcess, inside, activePlaceholders } from './sandbox.mjs';
 import { createJobManager } from './jobs.mjs';
-import { loadPolicy, agentAccess, canEdit, isProjectConfigEdit, canonicalTarget, scratchPath, policyPaths, privatePaths, exceedsAccess, intersectAccess, opencodeDataDirs, findOpencodeWorktree } from './policy.mjs';
+import { loadPolicy, agentAccess, canEdit, isProjectConfigEdit, canonicalTarget, scratchPath, policyPaths, privatePaths, readableRoots, exceedsAccess, intersectAccess, opencodeDataDirs, findOpencodeWorktree } from './policy.mjs';
 import { deniedAction, workflowPermissions } from './workflow-policy.mjs';
 import { workspaceStore } from './workspaces.mjs';
 
@@ -99,7 +99,10 @@ function validateTimeout(timeout) {
   }
 }
 
-function isSensitivePath(target, sensitive, { search = false, approvedWorktrees = [], dataDirs = [] } = {}) {
+function isSensitivePath(target, sensitive, { search = false, approvedWorktrees = [], dataDirs = [], readableRoots = [] } = {}) {
+  // Read-only carve-outs (e.g. ~/.claude/skills) sit inside a protected parent.
+  // Callers pass them only for read-like actions; edits never get them.
+  if (readableRoots.some(root => inside(target, root))) return false;
   const candidates = approvedWorktrees.some(wt => inside(target, wt))
     ? sensitive.filter(p => !dataDirs.includes(p))
     : sensitive;
@@ -258,11 +261,13 @@ export function createPlugin({ policyFile = policyPaths().policy, nativeTempRoot
         const sensitiveSkills = [...privatePaths(), path.dirname(policyFile)].map(canonicalTarget);
         const dataDirs = opencodeDataDirs();
         const initialWt = findOpencodeWorktree(initialWorkspace);
+        const readableSkillRoots = readableRoots();
         await ctx.skill.transform(draft => {
           if (typeof draft?.list !== 'function' || typeof draft?.remove !== 'function') return;
           for (const skill of draft.list()) {
             if (typeof skill?.path !== 'string' || !path.isAbsolute(skill.path)) continue;
             const target = canonicalTarget(skill.path);
+            if (readableSkillRoots.some(root => inside(target, root))) continue;
             const activeSensitive = initialWt && inside(target, initialWt.root)
               ? sensitiveSkills.filter(p => !dataDirs.includes(p))
               : sensitiveSkills;
@@ -412,33 +417,32 @@ export function createPlugin({ policyFile = policyPaths().policy, nativeTempRoot
         const sensitive = [...privatePaths(), path.dirname(policyFile)].map(canonicalTarget);
         const dataDirs = opencodeDataDirs();
         const approvedWorktrees = scope.roots.filter(r => findOpencodeWorktree(r)?.root === r);
-        const targetIsSensitive = (target, { search = false } = {}) =>
-          isSensitivePath(target, sensitive, { search, approvedWorktrees, dataDirs });
+        const skillRoots = readableRoots();
+        // `reading` grants the read-only skills carve-out; edit checks never pass it.
+        const targetIsSensitive = (target, { search = false, reading = false } = {}) =>
+          isSensitivePath(target, sensitive, { search, approvedWorktrees, dataDirs, readableRoots: reading ? skillRoots : [] });
         if (event.action === 'external_directory') {
           const targets = (event.resources ?? []).map(r => {
             if (typeof r !== 'string' || !r || r === '*') return null;
             const raw = r.endsWith('/*') ? (r.slice(0, -2) || '/') : r;
             return canonicalTarget(path.resolve(scope.directory, raw));
           });
-          if (targets.length && targets.every(target => target && !targetIsSensitive(target)
-            && (inside(target, '/tmp') || scope.roots.some(root => inside(target, root))))) event.effect = 'allow';
+          if (targets.length && targets.every(target => target && !targetIsSensitive(target, { reading: true })
+            && (inside(target, '/tmp') || skillRoots.some(root => inside(target, root))
+              || scope.roots.some(root => inside(target, root))))) event.effect = 'allow';
         } else if (['read', 'grep', 'glob'].includes(event.action)) {
           const search = event.action !== 'read';
           const targets = search ? [canonicalTarget(path.resolve(scope.directory, event.metadata?.path ?? '.'))]
             : (event.resources ?? []).map(r => canonicalTarget(path.resolve(scope.directory, r)));
           const isDirectEnv = event.action === 'grep' && targets.some(target =>
             /(?:^|\/)\.env(?:\..+)?$/i.test(target) && !/\.env\.example$/i.test(target));
-          if (!targets.length || targets.some(target => targetIsSensitive(target, { search }))) {
-            const claudeSkills = canonicalTarget(path.join(os.homedir(), '.claude', 'skills'));
-            const isClaudeSkills = targets.length && targets.some(target => inside(target, claudeSkills));
+          if (!targets.length || targets.some(target => targetIsSensitive(target, { search, reading: true }))) {
             event.effect = 'deny';
-            event.message = isClaudeSkills
-              ? '~/.claude is protected and cannot be read. Do not retry reading ~/.claude/skills; use OpenCode’s own skills instead (set OPENCODE_DISABLE_CLAUDE_CODE_SKILLS=1 and restart OpenCode to prevent ~/.claude/skills shadowing).'
-              : 'Private credentials, configuration and conversation history are protected. Narrow the search to project source, or use sandbox_shell with its private-data masks.';
+            event.message = 'Private credentials, configuration and conversation history are protected. Narrow the search to project source, or use sandbox_shell with its private-data masks.';
           } else if (isDirectEnv) {
             event.effect = 'deny';
             event.message = 'Direct grep on .env files is denied; run scripts or tests inside sandbox_shell when they need project .env values.';
-          } else if (search && await containsSensitiveSymlink(targets[0], sensitive, { approvedWorktrees, dataDirs })) {
+          } else if (search && await containsSensitiveSymlink(targets[0], sensitive, { approvedWorktrees, dataDirs, readableRoots: skillRoots })) {
             event.effect = 'deny';
             event.message = 'Search directory contains a symlink into a protected private path. Remove the symlink or narrow the search path.';
           } else if (!search) {
