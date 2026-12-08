@@ -14,9 +14,9 @@ verification, and next harness work.
 ## Install
 
 The installer targets **Linux x86-64** and requires Git and Node.js 22+.
-The sandbox supports OpenCode **2.1.3, 2.1.4, 2.2.1, 2.2.3, 2.2.4, 2.3.2, 2.4.1, 2.4.2 and 2.4.3**
-with bubblewrap **0.13.1**. The optional usage dashboard supports **2.2.4, 2.3.2, 2.4.1, 2.4.2 and
-2.4.3**. Agent packs, text skills, and the Claude Code subagent skill can be
+The sandbox supports OpenCode **2.1.3, 2.1.4, 2.2.1, 2.2.3, 2.2.4, 2.3.2, 2.4.1, 2.4.2, 2.4.3 and 2.4.6**
+with bubblewrap **0.13.1**. The optional usage dashboard supports **2.2.4, 2.3.2, 2.4.1, 2.4.2,
+2.4.3 and 2.4.6**. Agent packs, text skills, and the Claude Code subagent skill can be
 installed separately. Preview, removal and transaction recovery remain available
 after an OpenCode upgrade.
 
@@ -351,7 +351,7 @@ Install the optional dashboard with `node cli.mjs init --usage --apply --restart
 when your current OpenCode work is finished. Open a session and run `/usage-live`.
 It shows observed request tokens, caching, retries, timing, costs and agent/model
 totals using live metadata. Provider billing and missing cache information stay
-unknown. It requires OpenCode 2.2.4, 2.3.2, 2.4.1, 2.4.2, or 2.4.3 and adds no model calls or prompt instructions.
+unknown. It requires OpenCode 2.2.4, 2.3.2, 2.4.1, 2.4.2, 2.4.3, or 2.4.6 and adds no model calls or prompt instructions.
 See [usage dashboard](docs/usage-dashboard.md) for controls, installation options
 and the observation window. Your existing `/usage` and `/stats` remain available.
 
