@@ -48,3 +48,7 @@ Agent IDs depend on the install: `jq -r '.agents|keys[]' ~/.config/opencode/open
 - Children can load OpenCode skills, e.g. ask `code-reviewer` to follow `ponytail-review`.
 - Treat its output as unverified: check claims before relaying them.
 - Follow-up in the same context: `oc-run -s <sessionID> --agent <agent> -m <model> "…"` (session ID from the footer).
+
+## Other OpenCode sessions
+- Read (`opencode session list`/`export`, `opencode.db`, `-s`/`--continue` into it) only sessions that belong to the current task, including ones an earlier Claude session started for the same work. To find them, match the title, workspace dir and time; don't open sessions just to check.
+- Leave unrelated sessions (the user's own chats, other projects) unread unless the user explicitly asks. If you can't tell whether one is related, ask.
