@@ -401,6 +401,21 @@ test('native temp reads skip directory approval and preserve write boundaries', 
   assert.equal(await evaluate('edit', folder + '/output.txt', 'build', 'allow'), 'deny');
 });
 
+test('browser screenshot exports are writable only by write agents and only inside browser-exports', async t => {
+  const h = host(t);
+  const exportsRoot = path.join(h.root, 'cache-opencode', 'browser-exports');
+  const plugin = createPlugin({ policyFile: h.policyFile, browserExportsRoot: exportsRoot }); await plugin.setup(h.ctx);
+  const evaluate = async (resource, agent = 'build') => {
+    const event = {action:'edit', effect:'allow', agent, sessionID:'ses_test', resources:[resource]};
+    await h.hooks.get('evaluate')(event);
+    return event.effect;
+  };
+  assert.equal(await evaluate(exportsRoot + '/abc/uuid/0/screenshot.png'), 'allow');
+  assert.equal(await evaluate(exportsRoot + '/abc/uuid/0/screenshot.png', 'explore'), 'deny');
+  assert.equal(await evaluate(exportsRoot), 'deny');
+  assert.equal(await evaluate(path.join(h.root, 'cache-opencode', 'bin', 'x')), 'deny');
+});
+
 test('ordinary shell has no approval reason field and restriction failures explain the approval route', async t => {
   const h = host(t); await h.plugin.setup(h.ctx);
   assert.equal(h.tools.get('sandbox_shell').input.properties.reason, undefined);

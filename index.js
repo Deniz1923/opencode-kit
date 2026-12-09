@@ -163,7 +163,7 @@ function localTitle(messages) {
   return title ? title[0].toLocaleUpperCase() + title.slice(1) : undefined;
 }
 
-export function createPlugin({ policyFile = policyPaths().policy, nativeTempRoot = '/tmp/opencode' } = {}) { return {
+export function createPlugin({ policyFile = policyPaths().policy, nativeTempRoot = '/tmp/opencode', browserExportsRoot = path.join(os.homedir(), '.cache/opencode/browser-exports') } = {}) { return {
   id: 'opencode-workspace-sandbox',
   async setup(ctx) {
     const approvals = workspaceStore(path.join(path.dirname(policyFile), 'workspaces'));
@@ -479,6 +479,7 @@ export function createPlugin({ policyFile = policyPaths().policy, nativeTempRoot
             if (access.profile === 'workspace-write' && isNativeTemp(target) && target !== nativeTempRoot
               && !inside(target, scratchRoot) && !inside(scratchRoot, target)
               && canEdit(access, target, { workspace: nativeTempRoot, scratch: scratchRoot })) return false;
+            if (access.profile === 'workspace-write' && inside(target, browserExportsRoot) && target !== browserExportsRoot) return false;
             if (roots.some(workspace => canEdit(access, target, { workspace, scratch: scratchPath(workspace, scratchRoot) }))) return false;
             if (access.profile === 'workspace-write') {
               const configRoots = roots.filter(workspace => isProjectConfigEdit(target, workspace));

@@ -203,5 +203,8 @@ test('opencode worktree allow rules follow dataDir denies, precede .env/config g
   assert.ok(readEnv > readWt);
   assert.ok(editJsonAsk > editWt);
   assert.ok(editCfgDeny > editJsonAsk);
+  const cacheDeny = once.permissions.findIndex(r => r.action === 'edit' && r.resource === '/home/test/.cache/opencode/**' && r.effect === 'deny');
+  const exportsAllow = once.permissions.findIndex(r => r.action === 'edit' && r.resource === '/home/test/.cache/opencode/browser-exports/**' && r.effect === 'allow');
+  assert.ok(cacheDeny >= 0 && exportsAllow > cacheDeny, 'browser-exports allow must follow the cache deny');
   assert.deepEqual(migrateConfig(once, customOpts), once);
 });

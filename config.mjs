@@ -149,6 +149,8 @@ export function migrateConfig(input, { home = os.homedir(), pluginPath = INSTALL
   }
   const immutable = [...new Set([path.join(home, '.config/opencode'), paths.configDir, path.join(home, '.cache/opencode'), paths.kitConfig, paths.store, pluginPath])];
   for (const name of immutable) additions.push({ action: 'edit', resource: name + '/**', effect: 'deny' });
+  // OpenCode writes desktop-browser captures here; the rest of its cache holds loadable code and stays immutable.
+  additions.push({ action: 'edit', resource: path.join(home, '.cache/opencode/browser-exports/**'), effect: 'allow' });
   const privateHistory = [paths.kitConfig + '/**', paths.state ?? path.join(paths.store, 'state.json')];
   for (const resource of privateHistory) additions.push({ action: 'read', resource, effect: 'deny' });
   const privateLocations = [...new Set([...privatePaths(home, {}), paths.configDir, paths.stateDir, paths.kitConfig, paths.state].filter(v => v && !dataDirSet.has(v)))];
