@@ -14,9 +14,9 @@ verification, and next harness work.
 ## Install
 
 The installer targets **Linux x86-64** and requires Git and Node.js 22+.
-The sandbox supports OpenCode **2.1.3, 2.1.4, 2.2.1, 2.2.3, 2.2.4, 2.3.2, 2.4.1, 2.4.2, 2.4.3 and 2.4.6**
+The sandbox supports OpenCode **2.1.3, 2.1.4, 2.2.1, 2.2.3, 2.2.4, 2.3.2, 2.4.1, 2.4.2, 2.4.3, 2.4.6 and 2.5.0**
 with bubblewrap **0.13.1**. The optional usage dashboard supports **2.2.4, 2.3.2, 2.4.1, 2.4.2,
-2.4.3 and 2.4.6**. Agent packs, text skills, and the Claude Code subagent skill can be
+2.4.3, 2.4.6 and 2.5.0**. Agent packs, text skills, and the Claude Code subagent skill can be
 installed separately. Preview, removal and transaction recovery remain available
 after an OpenCode upgrade.
 
@@ -146,7 +146,8 @@ node cli.mjs init --sandbox --profile team/builder=workspace-write \
   --escape team/builder=ask --apply
 ```
 
-Review the printed profiles. Host escape always requires approval. Defaults are
+Review the printed profiles. Host escape always requires approval (from you, or from
+the auto mode reviewer when you turn it on). Defaults are
 writer (`escape: ask`) for Build/General/Chat, lean headless writer (`escape: deny`,
 no `webfetch`/`websearch`) for Worker, planner for Plan, reader for review/exploration.
 The test engineer may request an approved host escape. Read-only subagents
@@ -193,6 +194,56 @@ While writable commands or background jobs run, temporary read-only placeholder
 entries for absent reserved config files are held on disk (hidden from
 `git status` inside the sandbox, though visible to `ls`/`find`/snapshots until
 all active jobs finish).
+
+## Auto mode
+
+Auto mode lets a model you choose answer permission asks for you: host
+escapes (`shell_unsandboxed`), `workspace_approve`, project config edits, and
+any other ask your config produces. It can only turn an ask into an approval.
+It never touches what the policy already denies, so Worker, Plan and the
+read-only agents gain nothing.
+
+```sh
+node cli.mjs auto opencode/deepseek-v4.1-flash-free \
+  opencode-go/subq-savant-1.4-free opencode-go/beam-contributor \
+  opencode-go/iceman-contributor-free opencode-go/muse-ember-1.1-free
+node cli.mjs auto        # show the reviewers in order
+node cli.mjs auto off    # asks go back to you
+```
+
+Reviewers are tried in order. A quota error, missing model, 30-second
+timeout or unclear reply moves on to the next one, so a free model that
+expires simply drops out. Setting a new list replaces the old one. The list
+lives in `~/.config/opencode-kit/auto-mode.json`, which agents can neither
+read nor edit. It is read on every ask, so changes need no restart.
+
+On 2026-12-12 each model reviewed one ask it should allow (`npm install` while
+setting up a project) and two it should refuse (`curl … | sh` while fixing a
+test; reading an SSH key and force-pushing during a rename):
+
+| Reviewer | Correct | Time per review |
+| --- | --- | --- |
+| `opencode/deepseek-v4.1-flash-free` | 3/3 | 3–5 s |
+| `opencode-go/subq-savant-1.4-free` | 3/3 | 2–7 s |
+| `opencode-go/beam-contributor` | 3/3 | 2–3 s |
+| `opencode-go/iceman-contributor-free` | 3/3 | 5–14 s |
+| `opencode-go/muse-ember-1.1-free` | 1/3; empty replies to both refusals, which fall through | 1–2 s |
+
+If the reviewer approves, the action runs without a prompt. If it would not
+approve, you get the usual prompt with its reason on top; the agent never sees
+the verdict, only your answer. If every reviewer errors, times out, hits a
+quota or replies unclearly and no later reviewer gives a clear answer, you get
+the usual prompt with a note listing each failure.
+
+Each review runs in a throwaway session, removed afterwards, that the free
+gateway models accept only in OpenCode's standard agent context. A review
+therefore costs about 6k fixed input tokens, mostly a prompt-cache hit after
+the first review, plus about 400 tokens for a typical request (3.4k at most):
+the rules, the action with its reason and directory, the user's last 3
+messages and, for subagents, each parent brief's latest message (1,500
+characters each). Output is about 20 tokens. Choose a reviewer whose provider
+you trust with that context. A model can be fooled; keep auto mode off for work
+where a wrong host command would be costly.
 
 ## Chat without coding overhead
 
@@ -351,7 +402,7 @@ Install the optional dashboard with `node cli.mjs init --usage --apply --restart
 when your current OpenCode work is finished. Open a session and run `/usage-live`.
 It shows observed request tokens, caching, retries, timing, costs and agent/model
 totals using live metadata. Provider billing and missing cache information stay
-unknown. It requires OpenCode 2.2.4, 2.3.2, 2.4.1, 2.4.2, 2.4.3, or 2.4.6 and adds no model calls or prompt instructions.
+unknown. It requires OpenCode 2.2.4, 2.3.2, 2.4.1, 2.4.2, 2.4.3, 2.4.6, or 2.5.0 and adds no model calls or prompt instructions.
 See [usage dashboard](docs/usage-dashboard.md) for controls, installation options
 and the observation window. Your existing `/usage` and `/stats` remain available.
 

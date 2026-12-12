@@ -815,3 +815,52 @@ test('plugin strips agent-denied webfetch/websearch and permits verified OpenCod
   await evaluate(grepSym);
   assert.equal(grepSym.effect, 'deny');
 });
+
+test('auto mode lets reviewer models decide asks, in fallback order, and leaves failures to the user', async t => {
+  const h = host(t); const calls = [];
+  let reply = { text: '<think>hmm</think> {"decision":"allow","reason":"Installs the deps the user asked for."}' };
+  const created = [], removed = [];
+  h.ctx.session.create = async input => { created.push(input); return { id: 'ses_review' + created.length }; };
+  h.ctx.session.generate = async input => {
+    const model = created.at(-1).model; calls.push({ ...input, model });
+    const r = typeof reply === 'function' ? reply(model.id) : reply; if (r instanceof Error) throw r; return r;
+  };
+  h.ctx.session.remove = async ({ sessionID }) => { removed.push(sessionID); };
+  h.ctx.session.get = async ({ sessionID }) => ({ location: { directory: h.workspace }, ...(sessionID === 'ses_child' ? { parentID: 'ses_test' } : {}) });
+  h.ctx.session.context = async ({ sessionID }) => [{ type: 'user', text: sessionID === 'ses_test' ? 'Please install the deps.' : 'Brief: run npm install.' }];
+  await h.plugin.setup(h.ctx); const hook = h.hooks.get('evaluate');
+  const escape = () => ({ action: 'shell_unsandboxed', effect: 'ask', agent: 'build', sessionID: 'ses_child', resources: ['npm install'], metadata: { reason: 'needs network' } });
+  await hook({ action: 'shell_unsandboxed', effect: 'ask', agent: 'build', sessionID: 'ses_test' }); // opens the parent session
+  let e = escape(); await hook(e); assert.equal(e.effect, 'ask', e.message); assert.equal(calls.length, 0, 'off without config');
+
+  const file = path.join(path.dirname(h.policyFile), 'auto-mode.json');
+  const configure = (...models) => fs.writeFileSync(file, JSON.stringify({ models }));
+  configure('opencode/first-free', 'opencode-go/second-free');
+  e = escape(); await hook(e); assert.equal(e.effect, 'allow');
+  assert.deepEqual(calls.map(c => c.model), [{ providerID: 'opencode', id: 'first-free' }], 'a clear verdict stops the list');
+  assert.match(calls[0].prompt, /<user>\nPlease install the deps\.\n<\/user>\n<parent_agent_brief>\nBrief: run npm install\./);
+  assert.match(calls[0].prompt, /"npm install"[\s\S]*needs network/);
+
+  reply = { text: '{"decision":"block","reason":"Deletes the home directory."}' };
+  e = escape(); await hook(e); assert.equal(e.effect, 'ask', 'a block goes to the user, not the agent');
+  assert.match(e.message, /^Auto mode \(opencode\/first-free\) would not approve this: Deletes the home directory\.\n\nRun this exact command outside the sandbox/);
+
+  for (const bad of [{ text: 'sure, go ahead' }, new Error('Free usage limit reached')]) {
+    calls.length = 0; reply = id => id === 'first-free' ? bad : { text: '{"decision":"allow","reason":"ok"}' };
+    e = escape(); await hook(e); assert.equal(e.effect, 'allow', 'falls back to the next model');
+    assert.deepEqual(calls.map(c => c.model.id), ['first-free', 'second-free']);
+  }
+  reply = new Error('Free usage limit reached');
+  e = escape(); await hook(e); assert.equal(e.effect, 'ask');
+  assert.match(e.message, /reviewers failed: opencode\/first-free: Free usage limit reached; opencode-go\/second-free: Free usage limit reached\. Approve manually/);
+  for (const bad of ['{"models":["no-slash"]}', '{"models":[]}', '{"model":"opencode/x"}']) {
+    fs.writeFileSync(file, bad); e = escape(); await hook(e); assert.equal(e.effect, 'ask'); assert.match(e.message, /config unreadable/);
+  }
+
+  reply = { text: '{"decision":"allow","reason":"x"}' }; configure('opencode/first-free');
+  const before = calls.length;
+  e = { ...escape(), agent: 'explore' }; await hook(e); assert.equal(e.effect, 'deny', 'policy denials never reach the reviewer');
+  e = { action: 'edit', effect: 'allow', agent: 'plan', sessionID: 'ses_test', resources: ['src/main.js'] }; await hook(e); assert.equal(e.effect, 'deny');
+  assert.equal(calls.length, before);
+  assert.deepEqual(removed, created.map((_, i) => 'ses_review' + (i + 1)), 'every review session is removed');
+});

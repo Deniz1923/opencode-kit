@@ -154,3 +154,14 @@ test('claude-skill CLI supports preview, apply, list, doctor, update, removal an
   assert.equal(menu.status, 0, menu.stderr);
   assert.ok(fs.existsSync(runner));
 });
+test('auto sets, shows and turns off the reviewer model in the private kit config', t => {
+  const { home, run } = fixture(t); const file = home + '/.config/opencode-kit/auto-mode.json';
+  assert.match(run('auto').stdout, /Auto mode off/);
+  let r = run('auto', 'opencode/deepseek-v4.1-flash-free', 'opencode-go/iceman-contributor-free'); assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /1\. opencode\/deepseek-v4\.1-flash-free\n  2\. opencode-go\/iceman-contributor-free/);
+  assert.deepEqual(JSON.parse(fs.readFileSync(file)).models, ['opencode/deepseek-v4.1-flash-free', 'opencode-go/iceman-contributor-free']);
+  assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+  r = run('auto', 'opencode/ok', 'not-a-model'); assert.notEqual(r.status, 0); assert.match(r.stderr, /provider\/model/);
+  assert.match(run('auto').stdout, /1\. opencode\/deepseek-v4\.1-flash-free/, 'a bad list leaves the old one');
+  assert.match(run('auto', 'off').stdout, /Auto mode off/); assert.ok(!fs.existsSync(file));
+});

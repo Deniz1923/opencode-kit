@@ -8,7 +8,7 @@ import { inside, loadPolicy } from '../policy.mjs';
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const PACKAGE_VERSION = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version;
-const CODE = ['index.js', 'sandbox.mjs', 'jobs.mjs', 'policy.mjs', 'defaults.mjs', 'workflow-policy.mjs', 'workspaces.mjs'];
+const CODE = ['index.js', 'sandbox.mjs', 'jobs.mjs', 'policy.mjs', 'defaults.mjs', 'workflow-policy.mjs', 'workspaces.mjs', 'automode.mjs'];
 const digest = text => text === null ? null : createHash('sha256').update(text).digest('hex');
 const json = value => JSON.stringify(value, null, 2) + '\n';
 const object = value => value && typeof value === 'object' && !Array.isArray(value);

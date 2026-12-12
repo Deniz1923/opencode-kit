@@ -5,6 +5,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import readline from 'node:readline';
 import { spawnSync } from 'node:child_process';
 import { policyPaths } from './policy.mjs';
+import { parseModel, readAutoMode } from './automode.mjs';
 import { readAgentPack, fetchAgentSource } from './kit/packs.mjs';
 import { planInstall, applyPlan, planRemoval, listInstalled, installedSelection, recover } from './kit/install.mjs';
 import { doctor, supportedPlatform, checkCompatibility,checkUsageCompatibility } from './kit/doctor.mjs';
@@ -21,6 +22,7 @@ const help = `OpenCode kit (Linux x86-64)
   opencode-kit update [COMPONENT] --apply
   opencode-kit remove COMPONENT --apply
   opencode-kit doctor [--full]
+  opencode-kit auto [MODEL...|off]           Show, set (in fallback order) or turn off auto mode reviewers
   opencode-kit recover
 
 Options:
@@ -28,7 +30,7 @@ Options:
   --agents SOURCE    Include a data-only agent pack (repeatable)
   --namespace NAME   Namespace for an added pack
   --workflow         Include optional todo/delegation preferences
-  --usage            Include the metadata-only /usage-live dashboard (OpenCode 2.2.4, 2.3.2, 2.4.1, 2.4.2, 2.4.3, or 2.4.6)
+  --usage            Include the metadata-only /usage-live dashboard (OpenCode 2.2.4, 2.3.2, 2.4.1, 2.4.2, 2.4.3, 2.4.6, or 2.5.0)
   --ponytail         Include optional Ponytail 5.3.3 text skills (no hooks)
   --claude-skill     Install ~/.claude/skills/opencode-subagent for Claude Code
   --profile ID=ROLE  read-only, planner, or workspace-write (repeatable)
@@ -98,6 +100,18 @@ export async function main(argv = process.argv.slice(2)) {
         if (r.error || r.status !== 0) throw new Error('OpenCode local-model checks failed: ' + (r.error?.message ?? r.status));
       } finally { fs.rmSync(artifacts, { recursive: true, force: true }); }
     }
+    return;
+  }
+  if (command === 'auto') {
+    const file = path.join(paths.kitConfig, 'auto-mode.json');
+    if (kind === 'off') fs.rmSync(file, { force: true });
+    else if (kind) {
+      const models = o.positional.slice(1); models.forEach(parseModel);
+      fs.mkdirSync(paths.kitConfig, { recursive: true, mode: 0o700 });
+      fs.writeFileSync(file + '.tmp', JSON.stringify({ models }, null, 2) + '\n', { mode: 0o600 }); fs.renameSync(file + '.tmp', file);
+    }
+    const reviewers = readAutoMode(file);
+    console.log(reviewers ? `Auto mode on; reviewers in fallback order (no restart needed):\n${reviewers.map((r, i) => `  ${i + 1}. ${r.ref}`).join('\n')}` : 'Auto mode off: permission asks go to you');
     return;
   }
   if (!['init', 'add', 'update', 'remove'].includes(command)) throw new Error('Unknown command: ' + command);

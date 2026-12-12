@@ -6,6 +6,7 @@ import { createJobManager } from './jobs.mjs';
 import { loadPolicy, agentAccess, canEdit, isProjectConfigEdit, canonicalTarget, scratchPath, policyPaths, privatePaths, exceedsAccess, intersectAccess, opencodeDataDirs, findOpencodeWorktree } from './policy.mjs';
 import { deniedAction, workflowPermissions } from './workflow-policy.mjs';
 import { workspaceStore } from './workspaces.mjs';
+import { autoReview } from './automode.mjs';
 
 const baseShellSchema = {
   type: 'object',
@@ -394,7 +395,7 @@ export function createPlugin({ policyFile = policyPaths().policy, nativeTempRoot
       }
     });
     // Authority comes from an owned user policy file, never a project's plugin options.
-    await ctx.permission.hook('evaluate', async event => {
+    const evaluate = async event => {
       if (event.action === 'workspace_approve') {
         if (event.effect !== 'deny') {
           event.effect = 'ask';
@@ -510,6 +511,10 @@ export function createPlugin({ policyFile = policyPaths().policy, nativeTempRoot
           }
         }
       } catch (error) { event.effect = 'deny'; event.message = error.message; }
+    };
+    await ctx.permission.hook('evaluate', async event => {
+      await evaluate(event);
+      if (event.effect === 'ask') await autoReview(ctx, event, path.join(path.dirname(policyFile), 'auto-mode.json'));
     });
     async function sessionScope(tool) {
       const session = await ctx.session.get({ sessionID: tool.sessionID });
