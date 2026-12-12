@@ -206,7 +206,7 @@ read-only agents gain nothing.
 ```sh
 node cli.mjs auto opencode/deepseek-v4.1-flash-free \
   opencode-go/subq-savant-1.4-free opencode-go/beam-contributor \
-  opencode-go/iceman-contributor-free opencode-go/muse-ember-1.1-free
+  opencode-go/iceman-contributor-free
 node cli.mjs auto        # show the reviewers in order
 node cli.mjs auto off    # asks go back to you
 ```
