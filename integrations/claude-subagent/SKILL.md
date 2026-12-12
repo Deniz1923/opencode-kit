@@ -38,7 +38,7 @@ Agent IDs depend on the install: `jq -r '.agents|keys[]' ~/.config/opencode/open
 ## Limits of headless runs
 - The workspace is the git repo root (or cwd outside a repo), even when started from a subdirectory.
 - `sandbox_shell` has no network: `pip`/`npm install` and `curl` fail, so dependencies must already be installed. Host escapes are refused. For long commands, tell `worker` to use `sandbox_job` with `background: true` and wait for it.
-- Every `ask` permission is auto-rejected. That blocks reads outside the workspace, `~/.claude`, `~/.config/opencode`, `~/.ssh` and so on, plus edits to `opencode.json`/`.claude/`/`.mcp.json`. Start in the right root and keep outside paths out of the brief. `oc-run` surfaces refusals on stderr; the model itself tends to work around them silently.
+- Every `ask` permission is auto-rejected, even when the user has kit auto mode on (`opencode-kit auto`): auto mode skips archived sessions, and `oc-run` always archives. That blocks reads outside the workspace, `~/.claude`, `~/.config/opencode`, `~/.ssh` and so on, plus edits to `opencode.json`/`.claude/`/`.mcp.json`. Start in the right root and keep outside paths out of the brief. `oc-run` surfaces refusals on stderr; the model itself tends to work around them silently.
 - Project `.env`: native `read`/`grep` are denied, but scripts and tests in `sandbox_shell` can read it, and so can a plain `cat`. The read-only agents still have web tools, so a prompt-injected one could leak it. Don't point them at untrusted repos that have a real `.env`.
 
 ## Briefs and results

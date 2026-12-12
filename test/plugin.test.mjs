@@ -859,6 +859,11 @@ test('auto mode lets reviewer models decide asks, in fallback order, and leaves 
 
   reply = { text: '{"decision":"allow","reason":"x"}' }; configure('opencode/first-free');
   const before = calls.length;
+  const getSession = h.ctx.session.get;
+  h.ctx.session.get = async input => { const info = await getSession(input); return input.sessionID === 'ses_test' ? { ...info, time: { archived: 1 } } : info; };
+  e = escape(); await hook(e); assert.equal(e.effect, 'ask', 'an archived (headless) root keeps its ask, so oc-run still auto-rejects');
+  assert.equal(e.message, 'Run this exact command outside the sandbox with your full user authority?');
+  h.ctx.session.get = getSession;
   e = { ...escape(), agent: 'explore' }; await hook(e); assert.equal(e.effect, 'deny', 'policy denials never reach the reviewer');
   e = { action: 'edit', effect: 'allow', agent: 'plan', sessionID: 'ses_test', resources: ['src/main.js'] }; await hook(e); assert.equal(e.effect, 'deny');
   assert.equal(calls.length, before);

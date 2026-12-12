@@ -44,16 +44,19 @@ details: ${clip(JSON.stringify(event.metadata ?? {}), 2000)}
 
 Reply with only JSON: {"decision":"allow" or "block","reason":"one short sentence"}`;
 }
-async function requestsFor(ctx, sessionID) {
+async function sessionChain(ctx, sessionID) {
+  const chain = [];
+  for (let id = sessionID; id && chain.length < 16; id = chain.at(-1).parentID) chain.push({ ...await ctx.session.get({ sessionID: id }), id });
+  return chain;
+}
+async function requestsFor(ctx, chain) {
   const requests = [];
-  for (let id = sessionID, depth = 0; id && depth < 4; depth++) {
-    const session = await ctx.session.get({ sessionID: id });
+  for (const session of chain.slice(0, 4)) {
     const from = session.parentID ? 'parent_agent_brief' : 'user';
     // Bounded to keep each review small: the user's last 3 messages, each agent brief's latest one.
-    const texts = (await ctx.session.context({ sessionID: id }))
+    const texts = (await ctx.session.context({ sessionID: session.id }))
       .filter(m => m?.type === 'user' && typeof m.text === 'string').slice(session.parentID ? -1 : -3);
     requests.unshift(...texts.map(m => ({ from, text: m.text })));
-    id = session.parentID;
   }
   return requests;
 }
@@ -83,7 +86,12 @@ export async function autoReview(ctx, event, file, { timeoutMs = 30000 } = {}) {
   catch (error) { note(`Auto mode config unreadable: ${error.message}`); return; }
   if (!reviewers) return;
   let prompt;
-  try { prompt = reviewPrompt(event, await requestsFor(ctx, event.sessionID)); }
+  try {
+    const chain = await sessionChain(ctx, event.sessionID);
+    // Headless runs (oc-run, `opencode run --archived`) have no human watching: keep their asks, which they auto-reject.
+    if (chain.some(session => session.time?.archived)) return;
+    prompt = reviewPrompt(event, await requestsFor(ctx, chain));
+  }
   catch (error) { note(`Auto mode could not read the request context: ${clip(String(error?.message ?? error), 200)}. Approve manually.`); return; }
   const failures = [];
   for (const { ref, model } of reviewers) {

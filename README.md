@@ -216,6 +216,9 @@ timeout or unclear reply moves on to the next one, so a free model that
 expires simply drops out. Setting a new list replaces the old one. The list
 lives in `~/.config/opencode-kit/auto-mode.json`, which agents can neither
 read nor edit. It is read on every ask, so changes need no restart.
+Archived sessions, including headless `opencode run --archived` runs such as
+the Claude Code skill's `oc-run`, and their subagents are skipped: nobody
+watches them, so their asks stay auto-rejected.
 
 On 2026-12-12 each model reviewed one ask it should allow (`npm install` while
 setting up a project) and two it should refuse (`curl … | sh` while fixing a
