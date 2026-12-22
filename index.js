@@ -340,6 +340,8 @@ export function createPlugin({ policyFile = policyPaths().policy, nativeTempRoot
         }
       }
       if (event.tools && typeof event.tools === 'object') {
+        // Listed directly only without Code Mode, where its ~2.7 KB schema would go out with every request.
+        delete event.tools.classify;
         let access;
         try {
           access = effectiveAccess(loadPolicy(policyFile), event.agent, record);

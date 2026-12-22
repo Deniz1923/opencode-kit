@@ -1072,6 +1072,13 @@ class AgentIntegration(unittest.TestCase):
         self.assertTrue({'read', 'glob', 'grep', 'sandbox_shell', 'webfetch', 'websearch', 'skill'} <= e_names, e_names)
         self.assertFalse({'question', 'workspace_approve', 'generate_image', 'generate_video', 'automation_create', 'classify'} & e_names, e_names)
 
+        # Code Mode agents keep classify; its catalog entry is a single line.
+        self.model.requests.clear()
+        sid_b = self.api('session.create', {'location': {'directory': str(self.project)}, 'agent': 'build'})['data']['id']
+        self.api(f'/api/session/{sid_b}/prompt', {'text': 'Hi build.'})
+        self.finish(sid_b)
+        self.assertIn('tools.classify', json.dumps([r['messages'] for r in self.model.requests if r.get('tools')]))
+
         # 2. chat omits automation_* and generate_*
         self.model.requests.clear()
         sid_c = self.api('session.create', {'location': {'directory': str(self.project)}, 'agent': 'chat'})['data']['id']

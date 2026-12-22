@@ -152,8 +152,9 @@ writer (`escape: ask`) for Build/General/Chat, lean headless writer (`escape: de
 no `webfetch`/`websearch`) for Worker, planner for Plan, reader for review/exploration.
 The test engineer may request an approved host escape. Read-only subagents
 strip `question` and `workspace_approve` while keeping web and `skill` tools,
-and the sandbox configuration hard-denies `automation_*`, `classify`, `generate_image`, and
-`generate_video` globally.
+and the sandbox configuration hard-denies `automation_*`, `generate_image`, and
+`generate_video` globally. OpenCode's `classify` stays available through Code Mode;
+roles without Code Mode do not get its large direct schema.
 
 Each session records its initial workspace independently of its current location.
 On OpenCode 2.3.0, moving through Code Mode can prompt for access to the
