@@ -33,7 +33,8 @@ function enforce(existing, additions) {
     if (i >= 0) merged.splice(i, 1);
     merged.push(rule);
   }
-  return merged;
+  // The last matching rule wins, so an earlier rule with the same action and resource never decides.
+  return merged.filter((rule, i) => merged.findLastIndex(r => key(r) === key(rule)) === i);
 }
 function pluginTarget(entry) {
   const spec = typeof entry === 'string' ? entry : entry.package;

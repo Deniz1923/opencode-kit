@@ -1,0 +1,9 @@
+[Unit]
+Description=Check an updated OpenCode against the opencode-kit sandbox tests
+
+[Service]
+Type=oneshot
+# Let the package manager finish its transaction first.
+ExecStartPre=/usr/bin/sleep 20
+# Adjust if the checkout lives elsewhere.
+ExecStart=/usr/bin/python3 %h/Projects/opencode-kit/test/check_update.py --notify

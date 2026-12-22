@@ -15,6 +15,11 @@ import probe_opencode
 
 ROOT = Path(__file__).resolve().parents[1]
 ARTIFACTS = probe_opencode.ARTIFACTS
+TOOL_SURFACE = ROOT / 'test/tool-surface.json'
+
+
+def opencode_version():
+    return re.search(r'\d+\.\d+\.\d+', subprocess.run(['opencode', '--version'], capture_output=True, text=True, check=True).stdout)[0]
 
 
 class ScriptedModel(BaseHTTPRequestHandler):
@@ -1107,6 +1112,66 @@ class AgentIntegration(unittest.TestCase):
         _, prompts = self.finish(sid_w2, decision='once')
         self.assertFalse(prompts)
         self.assertFalse(marker.exists())
+
+    def test_agent_tools_match_the_reviewed_list(self):
+        """A new OpenCode tool or parameter can bypass the sandbox without failing any other test.
+
+        After reviewing a change, record it with UPDATE_TOOL_SURFACE=1.
+        """
+        reviewed = json.loads(TOOL_SURFACE.read_text()) if TOOL_SURFACE.exists() else {}
+        version = opencode_version()
+        number = lambda v: tuple(map(int, v.split('.')))
+        if reviewed and number(version) < number(reviewed['opencode']):
+            self.skipTest('The reviewed list is for OpenCode ' + reviewed['opencode'])
+        self.config()
+        target = self.host.config / 'opencode.json'
+        cfg = json.loads(target.read_text())
+        pack = json.loads(subprocess.run(['node', '--input-type=module', '-e',
+            'import {readAgentPack} from "./kit/packs.mjs"; console.log(JSON.stringify(readAgentPack("./packs/deniz-agents").agents));'],
+            cwd=ROOT, capture_output=True, text=True, check=True).stdout)
+        cfg['agents'] = {name.split('/')[1]: agent for name, agent in pack.items()}
+        cfg['experimental'] = {'todo': True, 'subagent_depth': 2}
+        source = self.root / 'surface.json'; source.write_text(json.dumps(cfg))
+        target.unlink()
+        subprocess.run(['node', str(ROOT / 'config.mjs'), '--input', str(source), '--output', str(target)], check=True)
+        policy = json.loads(subprocess.run(['node', '--input-type=module', '-e',
+            'import fs from "node:fs"; import {defaultPolicy} from "./defaults.mjs"; console.log(JSON.stringify(defaultPolicy(JSON.parse(fs.readFileSync(process.argv[1], "utf8")).agents)));', str(source)],
+            cwd=ROOT, capture_output=True, text=True, check=True).stdout)
+        policy['scratchRoot'] = str(self.root / 'scratch')
+        (self.root / 'xdg-config/opencode-kit/policy.json').write_text(json.dumps(policy))
+
+        code = ('const out = []; let offset = 0;'
+                'while (true) { const page = await search({query: "", limit: 50, offset}); out.push(...page.items); if (!page.next) break; offset = page.next.offset; }'
+                'return out.map(i => ({path: i.path, signature: i.signature.split("): Promise<")[0]}));')
+        catalog = []
+        def reply(body):
+            last = body['messages'][-1]
+            if last['role'] == 'tool':
+                catalog.append(last['content'])
+            elif any(t['function']['name'] == 'execute' for t in body.get('tools', [])):
+                return ('execute', {'code': code})
+            return 'DONE'
+        self.model.reply = reply
+        self.api('config.get')
+        found = {}
+        for agent in sorted(policy['agents']):
+            self.model.requests.clear(); catalog.clear()
+            sid = self.api('session.create', {'location': {'directory': str(self.project)}, 'agent': agent})['data']['id']
+            self.api(f'/api/session/{sid}/prompt', {'text': 'List tools.'})
+            self.finish(sid)
+            tools = next(r for r in self.model.requests if r.get('tools'))['tools']
+            found[agent] = sorted(f'{t["function"]["name"]}({", ".join(sorted(t["function"]["parameters"].get("properties", {})))})' for t in tools)
+            for item in json.loads(catalog[0]) if catalog else []:
+                found[agent].append(f'execute: {item["path"]}({", ".join(sorted(re.findall(r"^  (\w+)\??:", item["signature"], re.M)))})')
+        if os.environ.get('UPDATE_TOOL_SURFACE') == '1':
+            TOOL_SURFACE.write_text(json.dumps({'opencode': version, 'agents': found}, indent=2) + '\n')
+            return
+        changes = {}
+        for agent in sorted(set(found) | set(reviewed['agents'])):
+            now, before = set(found.get(agent, [])), set(reviewed['agents'].get(agent, []))
+            for change in [f'added {t}' for t in now - before] + [f'removed {t}' for t in before - now]:
+                changes.setdefault(change, []).append(agent)
+        self.assertFalse(changes, '\n' + '\n'.join(f'TOOL CHANGE {change} [{", ".join(agents)}]' for change, agents in sorted(changes.items())))
 
     def test_opencode_run_w_worktree_works_with_worker_and_masks_data_dir(self):
         self.config(agent='build')

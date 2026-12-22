@@ -146,6 +146,8 @@ test('non-workspace-write agents deny execute and worktree creation, and read-on
   for (const action of ['automation_*', 'opencode_session_create', 'opencode_session_prompt', 'generate_image', 'generate_video']) {
     assert.ok(c.permissions.some(r => r.action === action && r.resource === '*' && r.effect === 'deny'), `missing global ${action} deny`);
   }
+  const ruleKeys = c.permissions.map(r => r.action + ' ' + r.resource);
+  assert.equal(new Set(ruleKeys).size, ruleKeys.length, 'duplicate global permission rules');
   const workerPolicy = defaultPolicy({ worker: { mode: 'primary' } });
   assert.deepEqual(workerPolicy.agents.worker, { profile: 'workspace-write', shell: true, escape: 'deny', planningRoots: [] });
 });

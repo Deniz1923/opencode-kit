@@ -1,0 +1,8 @@
+[Unit]
+Description=Watch for OpenCode updates
+
+[Path]
+PathChanged=/usr/bin/opencode
+
+[Install]
+WantedBy=default.target

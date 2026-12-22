@@ -479,6 +479,29 @@ file permissions, protected-path guards and read-only/Plan profiles.
 `doctor --full` also runs private OpenCode servers with a local scripted model;
 Python 3 is required and no model quota is consumed.
 
+## Check OpenCode updates
+
+OpenCode updates can add tools that bypass the sandbox while every other test
+still passes. `npm run check:opencode` runs the integration tests against the
+installed version in about a minute and compares each agent's tools and
+parameters, including the Code Mode catalog, with the reviewed list in
+`test/tool-surface.json`. It uses no model quota. It cannot see a changed
+behavior behind an unchanged tool name and parameters.
+
+To run it after each update, with a desktop notification for untested versions:
+
+```sh
+cp examples/systemd/opencode-kit-check.* ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now opencode-kit-check.path
+```
+
+The service expects the checkout in `~/Projects/opencode-kit`. Updates installed
+while you are logged out do not trigger it.
+
+After reviewing a tool change, record it with
+`UPDATE_TOOL_SURFACE=1 python3 test/opencode_integration.py AgentIntegration.test_agent_tools_match_the_reviewed_list`.
+
 ## Test and share a local release
 
 ```sh
