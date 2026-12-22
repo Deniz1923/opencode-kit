@@ -36,7 +36,7 @@ export async function doctor(paths, { execute = true } = {}) {
   if (installed.some(c => c.id === 'ponytail')) {
     try {
       const plan = planInstall(paths, {});
-      check('Ponytail skills', !configConflicts(plan).length, 'Ponytail 5.3.3; native text skills; main mode explicit-only; existing agent permissions retained');
+      check('Ponytail skills', !configConflicts(plan).length, 'Ponytail 5.4.0; native text skills; main mode explicit-only; existing agent permissions retained');
     } catch (e) { check('Ponytail skills', false, e.message); }
   }
   if (installed.some(c => c.id === 'claude-skill')) {

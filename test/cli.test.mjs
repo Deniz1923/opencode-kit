@@ -56,7 +56,7 @@ test('Ponytail-only CLI supports preview, apply, list, update and removal',t=>{
  let r=run('init','--ponytail','--dry-run');assert.equal(r.status,0,r.stderr);assert.match(r.stdout,/ponytail/);
  assert.equal(fs.existsSync(home+'/.config/opencode/opencode.json'),false);
  r=run('init','--ponytail','--apply');assert.equal(r.status,0,r.stderr);
- assert.match(run('list').stdout,/ponytail 5.3.3/);
+ assert.match(run('list').stdout,/ponytail 5.4.0/);
  assert.match(run('doctor').stdout,/PASS Ponytail skills/);
  r=run('update','ponytail','--apply');assert.equal(r.status,0,r.stderr);
  r=run('remove','ponytail','--apply');assert.equal(r.status,0,r.stderr);

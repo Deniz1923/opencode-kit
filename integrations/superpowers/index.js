@@ -4,9 +4,10 @@ import { deniedAction, workflowPermissions } from '../../workflow-policy.mjs';
 // A prompt opt-in, not a permission grant. Other authors' Build agents keep
 // their existing workflow unless they deliberately adopt this policy.
 const proportionalWorkflow = 'Use a workflow proportional to the task.';
+// Upstream injects its bootstrap into all three request shapes; gate them alike so their cached prefixes match.
+const requestHooks = ['context', 'compaction', 'generate'];
 
 function adaptToolMapping(event) {
-  const hasTodo = !event.tools || 'todowrite' in event.tools;
   const hasEscape = !event.tools || 'shell_unsandboxed' in event.tools;
   const shellMapping = hasEscape
     ? '- Run shell commands → `sandbox_shell` (`command`, `workdir`, `timeout`, `background`) and monitor background jobs with `sandbox_job`; use `shell_unsandboxed` only with user approval when a sandbox boundary blocks required access'
@@ -15,19 +16,12 @@ function adaptToolMapping(event) {
     if (message.role !== 'user' || !Array.isArray(message.content)) continue;
     for (const part of message.content) {
       if (part?.type !== 'text' || typeof part.text !== 'string' || !part.text.includes('**Tool Mapping for OpenCode:**')) continue;
-      let text = part.text
+      part.text = part.text
         .replace(
           '- Run shell commands → `shell` (`command`, `workdir`, `timeout`, `background`)',
           shellMapping,
         )
         .replace('and `shell` for deletion', 'and `sandbox_shell` for deletion');
-      if (hasTodo) {
-        text = text.replace(
-          '- Create or update todos → OpenCode v2 has no todo tool; track the plan in a markdown file (or the harness\'s plan facility) instead',
-          '- Create or update todos → `todowrite` (when enabled; otherwise track the plan in a markdown file)',
-        );
-      }
-      part.text = text;
     }
   }
 }
@@ -47,7 +41,7 @@ export function createSuperpowersAdapter(plugin) {
       const session = new Proxy(ctx.session, {
         get(target, key) {
           if (key === 'hook') return (name, callback, ...options) => target.hook(name,
-            name !== 'context' ? callback : async event => {
+            !requestHooks.includes(name) ? callback : async event => {
               let agentMeta;
               try {
                 const result = await ctx.agent.get({ agentID: event.agent });

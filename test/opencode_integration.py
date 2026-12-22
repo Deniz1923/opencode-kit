@@ -1024,6 +1024,25 @@ class AgentIntegration(unittest.TestCase):
         self.assertTrue(all(s == systems[0] for s in systems), 'System prompt prefix changed while background job ran')
         self.assertTrue(any('Active sandbox jobs for this session' in json.dumps(r['messages'][-1]) for r in reqs))
 
+    def compaction_reuses_cached_prefix(self, agent):
+        self.config(agent=agent, source_permissions=[{'action': a, 'resource': '*', 'effect': 'deny'} for a in ('execute', 'subagent', 'skill')])
+        self.model.reply = lambda body: 'DONE'
+        sid = self.begin('Hello.'); self.finish(sid)
+        turn = next(r for r in self.model.requests if r.get('tools'))
+        self.model.requests.clear()
+        self.api(f'/api/session/{sid}/compact', {})
+        deadline = time.time() + 10
+        while not self.model.requests and time.time() < deadline: time.sleep(.05)
+        compaction = self.model.requests[0]
+        self.assertEqual([t['function']['name'] for t in compaction['tools']], [t['function']['name'] for t in turn['tools']])
+        self.assertEqual(compaction['messages'][:len(turn['messages'])], turn['messages'])
+
+    def test_compaction_reuses_the_cached_prefix_of_chat(self):
+        self.compaction_reuses_cached_prefix('chat')
+
+    def test_compaction_reuses_the_cached_prefix_of_plan(self):
+        self.compaction_reuses_cached_prefix('plan')
+
     def test_automation_media_are_stripped_and_worker_agent_is_lean_and_headless_safe(self):
         self.config(agent='build')
         target = self.host.config / 'opencode.json'
@@ -1051,7 +1070,7 @@ class AgentIntegration(unittest.TestCase):
         self.finish(sid_e)
         e_names = {t['function']['name'] for r in self.model.requests if r.get('tools') for t in r['tools']}
         self.assertTrue({'read', 'glob', 'grep', 'sandbox_shell', 'webfetch', 'websearch', 'skill'} <= e_names, e_names)
-        self.assertFalse({'question', 'workspace_approve', 'generate_image', 'generate_video', 'automation_create'} & e_names, e_names)
+        self.assertFalse({'question', 'workspace_approve', 'generate_image', 'generate_video', 'automation_create', 'classify'} & e_names, e_names)
 
         # 2. chat omits automation_* and generate_*
         self.model.requests.clear()
@@ -1059,7 +1078,7 @@ class AgentIntegration(unittest.TestCase):
         self.api(f'/api/session/{sid_c}/prompt', {'text': 'Hi chat.'})
         self.finish(sid_c)
         c_names = {t['function']['name'] for r in self.model.requests if r.get('tools') for t in r['tools']}
-        self.assertFalse({'generate_image', 'generate_video', 'automation_create'} & c_names, c_names)
+        self.assertFalse({'generate_image', 'generate_video', 'automation_create', 'classify'} & c_names, c_names)
 
         # 3. worker edits cleanly inside sandbox, omits heavy interactive tools, and blocks shell_unsandboxed even with decision='once'
         self.model.requests.clear()
@@ -1071,7 +1090,7 @@ class AgentIntegration(unittest.TestCase):
         self.assertEqual((self.project / 'worker-out.txt').read_text(), 'WORKER_OK')
         w_names = {t['function']['name'] for r in self.model.requests if r.get('tools') for t in r['tools']}
         self.assertTrue({'read', 'edit', 'write', 'sandbox_shell', 'sandbox_job', 'skill'} <= w_names, w_names)
-        self.assertFalse({'execute', 'subagent', 'question', 'workspace_approve', 'shell_unsandboxed', 'webfetch', 'websearch', 'generate_image', 'automation_create'} & w_names, w_names)
+        self.assertFalse({'execute', 'subagent', 'question', 'workspace_approve', 'shell_unsandboxed', 'webfetch', 'websearch', 'generate_image', 'automation_create', 'classify'} & w_names, w_names)
 
         marker = self.root / 'worker-escape-blocked'
         self.model.tool = 'shell_unsandboxed'

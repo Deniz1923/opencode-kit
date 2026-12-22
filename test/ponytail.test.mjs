@@ -21,7 +21,7 @@ test('Ponytail installs independently, preserves other skills and agents, and re
   const f=fixture(t,initial);applyPlan(planInstall(f.paths,{ponytail:true}));
   let c=f.read();assert.equal(c.skills.length,4);assert.deepEqual(c.skills.slice(0,-1),initial.skills);
   assert.deepEqual(c.agents,initial.agents);assert.equal(c.model,initial.model);assert.ok(!c.plugins);assert.ok(!c.permissions);
-  assert.ok(listInstalled(f.paths).some(x=>x.id==='ponytail'&&x.version==='5.3.3'));
+  assert.ok(listInstalled(f.paths).some(x=>x.id==='ponytail'&&x.version==='5.4.0'));
   const base=c.skills.at(-1);assert.ok(fs.existsSync(path.join(base,'ponytail/SKILL.md')));
   assert.ok(fs.readFileSync(path.join(base,'../LICENSE'),'utf8').includes('DietrichGebert'));
   assert.equal(applyPlan(planInstall(f.paths)).changed,false);
@@ -50,6 +50,6 @@ test('bundled Ponytail contains only three self-contained skills and keeps main 
     const meta=parse(/^---\n([\s\S]*?)\n---/.exec(text)[1]);assert.equal(meta.name,id);assert.ok(meta.description);
     assert.equal(meta.metadata?.['opencode/autoinvoke'],id==='ponytail'?false:undefined);
   }
-  assert.equal(JSON.parse(fs.readFileSync(path.join(dir,'PROVENANCE.json'))).version,'5.3.3');
+  assert.equal(JSON.parse(fs.readFileSync(path.join(dir,'PROVENANCE.json'))).version,'5.4.0');
   assert.ok(!fs.existsSync(path.join(dir,'index.js')));
 });

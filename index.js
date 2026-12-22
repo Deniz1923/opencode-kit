@@ -294,13 +294,13 @@ export function createPlugin({ policyFile = policyPaths().policy, nativeTempRoot
     });
     // Presentation only: permission rules select tools; this hook never grants
     // capabilities or changes user content, answer style, or model settings.
-    await ctx.session.hook('context', async event => {
+    const prepareRequest = kind => async event => {
       // This runs before the model can call a session-moving host utility.
       const session = event.sessionID ? await ctx.session.get({ sessionID: event.sessionID }) : null;
       const record = event.sessionID ? await approvedRecord(event.sessionID, session) : null;
       rememberAgent(event.sessionID, event.agent);
       const role = event.agent?.split('/').at(-1);
-      if (role === 'build') {
+      if (kind === 'context' && role === 'build') {
         // Only handle newly delivered OpenCode notices. A user or tool can quote the markup.
         const messages = event.messages ?? [];
         const newest = messages.slice(messages.findLastIndex(message => message.role === 'assistant') + 1);
@@ -314,7 +314,7 @@ export function createPlugin({ policyFile = policyPaths().policy, nativeTempRoot
         }
         if (guidance.length) event.system.push({ type: 'text', text: 'Subagent handoff: ' + guidance.join(' ') });
       }
-      if (event.sessionID && Array.isArray(event.messages)) {
+      if (kind === 'context' && event.sessionID && Array.isArray(event.messages)) {
         const pendingJobs = jobs.pendingForContext(event.sessionID);
         if (pendingJobs.length) {
           const lastMsg = event.messages.at(-1);
@@ -393,7 +393,9 @@ export function createPlugin({ policyFile = policyPaths().policy, nativeTempRoot
           }
         } catch { /* Keep available tools if agent metadata lookup fails. */ }
       }
-    });
+    };
+    // Compaction and generate resend the conversation; the same tool list keeps the provider's prompt cache usable.
+    for (const kind of ['context', 'compaction', 'generate']) await ctx.session.hook(kind, prepareRequest(kind));
     // Authority comes from an owned user policy file, never a project's plugin options.
     const evaluate = async event => {
       if (event.action === 'workspace_approve') {

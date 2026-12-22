@@ -1,7 +1,7 @@
 # Ponytail text skills
 
-MIT-licensed Ponytail 5.3.3 by Dietrich Gebert, from
-https://github.com/DietrichGebert/ponytail/tree/v5.3.3.
+MIT-licensed Ponytail 5.4.0 by Dietrich Gebert, from
+https://github.com/DietrichGebert/ponytail/tree/v5.4.0.
 `PROVENANCE.json` records hashes of the original imported skills and local
 adaptations. Preserve `LICENSE` when distributing these files.
 

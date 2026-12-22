@@ -94,7 +94,7 @@ permissions allow skills; restricted Deniz Chat stays restricted.
 These are native skill mentions, not installed slash commands. Only skill names
 and descriptions are advertised before loading; skill bodies are not injected
 into every request. No upstream executable plugin, hooks, task board or telemetry
-is installed. Version **5.3.3** is bundled under MIT; see the preserved
+is installed. Version **5.4.0** is bundled under MIT; see the preserved
 [license](integrations/ponytail/LICENSE) and
 [provenance](integrations/ponytail/PROVENANCE.json).
 
@@ -152,7 +152,7 @@ writer (`escape: ask`) for Build/General/Chat, lean headless writer (`escape: de
 no `webfetch`/`websearch`) for Worker, planner for Plan, reader for review/exploration.
 The test engineer may request an approved host escape. Read-only subagents
 strip `question` and `workspace_approve` while keeping web and `skill` tools,
-and the sandbox configuration hard-denies `automation_*`, `generate_image`, and
+and the sandbox configuration hard-denies `automation_*`, `classify`, `generate_image`, and
 `generate_video` globally.
 
 Each session records its initial workspace independently of its current location.
@@ -259,7 +259,7 @@ goals/todos, or use Code Mode's host utilities. Build and Plan keep their tools.
 Host escapes retain their existing approval rules.
 
 When Superpowers is configured, the kit installs a managed producer adapter
-using the same upstream 7.0.1 revision recorded in its provenance file. It skips
+using the same upstream 7.1.0 revision recorded in its provenance file. It skips
 the upstream context-injection callback for restricted Chat agents. Plan keeps
 that callback; Deniz's Build uses the proportional workflow described below.
 The original skills stay registered.

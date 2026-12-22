@@ -109,7 +109,7 @@ export function compose(text, selection, resolutions = {}) {
     const target = selection.pluginPath + '/integrations/ponytail/skills';
     config.skills = [...(config.skills ?? [])];
     if (!config.skills.includes(target)) config.skills.push(target);
-    installed.push({ id: 'ponytail', name: 'Ponytail skills', version: '5.3.3' });
+    installed.push({ id: 'ponytail', name: 'Ponytail skills', version: '5.4.0' });
     contributions.push({ id: 'ponytail', before, after: structuredClone(config) });
   }
   if(selection.usage){

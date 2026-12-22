@@ -31,7 +31,7 @@ Options:
   --namespace NAME   Namespace for an added pack
   --workflow         Include optional todo/delegation preferences
   --usage            Include the metadata-only /usage-live dashboard (OpenCode 2.2.4, 2.3.2, 2.4.1, 2.4.2, 2.4.3, 2.4.6, 2.5.0, or 2.6.7)
-  --ponytail         Include optional Ponytail 5.3.3 text skills (no hooks)
+  --ponytail         Include optional Ponytail 5.4.0 text skills (no hooks)
   --claude-skill     Install ~/.claude/skills/opencode-subagent for Claude Code
   --profile ID=ROLE  read-only, planner, or workspace-write (repeatable)
   --escape ID=VALUE  ask or deny (repeatable; explicit denials remain)

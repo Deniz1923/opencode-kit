@@ -143,7 +143,7 @@ test('non-workspace-write agents deny execute and worktree creation, and read-on
   assert.ok(!c.agents.explore.permissions.some(r => ['webfetch', 'websearch', 'skill'].includes(r.action) && r.effect === 'deny'));
   assert.ok(!c.agents.plan.permissions.some(r => r.action === 'subagent' && r.effect === 'deny'));
   assert.ok(!c.agents.build.permissions?.some(r => r.action === 'execute' && r.effect === 'deny'));
-  for (const action of ['automation_*', 'opencode_session_create', 'opencode_session_prompt', 'generate_image', 'generate_video']) {
+  for (const action of ['automation_*', 'opencode_session_create', 'opencode_session_prompt', 'classify', 'generate_image', 'generate_video']) {
     assert.ok(c.permissions.some(r => r.action === action && r.resource === '*' && r.effect === 'deny'), `missing global ${action} deny`);
   }
   const workerPolicy = defaultPolicy({ worker: { mode: 'primary' } });

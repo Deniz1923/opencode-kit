@@ -1,12 +1,11 @@
 # Workflow producer adapter
 
 This wrapper delegates skill registration and normal hooks to an unchanged
-snapshot of Superpowers 7.0.1, revision
-`2ce8aa15d05bd57213e6f746f953aafb7ded7a8b`. The upstream entry point, skill-relative
-resources, MIT license and provenance are under `upstream/`. The snapshot is the
-same revision that was active on the host before this adapter was installed.
+snapshot of Superpowers 7.1.0, revision
+`522986dabe61efd8bee711a6ffe30df679cf6195`. The upstream entry point, skill-relative
+resources, MIT license and provenance are under `upstream/`.
 
-Only the `context` callback is gated: for `chat` or a namespaced `/chat` role,
+Only the `context`, `compaction` and `generate` callbacks (which inject the bootstrap) are gated: for `chat` or a namespaced `/chat` role,
 resolved denials for both `skill` and `subagent` skip that callback. Other roles
 and other hooks delegate unchanged, except for the Build opt-in below. Explicitly restoring either permission also
 restores the upstream callback. Stored transcript APIs are never used by the

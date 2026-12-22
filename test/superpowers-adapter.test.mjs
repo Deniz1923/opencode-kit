@@ -115,3 +115,22 @@ test('subagents and child sessions skip automatic Superpowers bootstrap while ke
   assert.ok(h.skills.some(s => s.id === 'systematic-debugging'));
   assert.equal(h.reads(), 0);
 });
+
+test('compaction and generate requests are gated like normal turns and keep the same cached prefix', async () => {
+  const h = context();
+  h.ctx.agent.get = async ({ agentID }) => ({ data: agentID === 'build'
+    ? { system: 'Use a workflow proportional to the task.', permissions: [] }
+    : { permissions: agentID === 'chat' ? ['skill', 'subagent'].map(action => ({ action, resource: '*', effect: 'deny' })) : [] } });
+  await adapter.setup(h.ctx);
+  const send = async (kind, agent) => {
+    const event = { sessionID: 'ses_fixture', agent, tools: { sandbox_shell: {} }, messages: [{ role: 'user', content: [{ type: 'text', text: 'Original request' }] }] };
+    await h.hooks.get(kind)(event);
+    return event.messages;
+  };
+  const planTurn = await send('context', 'plan');
+  assert.match(planTurn[0].content[0].text, /You have superpowers/);
+  for (const kind of ['compaction', 'generate']) {
+    for (const agent of ['chat', 'build']) assert.deepEqual(await send(kind, agent), [{ role: 'user', content: [{ type: 'text', text: 'Original request' }] }]);
+    assert.deepEqual(await send(kind, 'plan'), planTurn);
+  }
+});
