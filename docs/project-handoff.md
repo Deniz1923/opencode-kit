@@ -10,16 +10,15 @@ records. Use the README and this handoff for current behavior.
 ## Release and installed setup
 
 - [GitHub repository](https://github.com/Deniz1923/opencode-kit) and
-  [v0.4.0](https://github.com/Deniz1923/opencode-kit/tree/v0.4.0) are public.
-  v0.4.0 adds OpenCode 2.4.x support, the `worker` agent, `-w` worktrees, the
-  `worker` web-tool denial, and the bundled Claude Code skill. Before tagging,
-  a clone of the release commit was installed into a disposable home
-  (`init --sandbox --agents deniz --workflow --claude-skill --apply`) on
-  OpenCode 2.4.3 and bubblewrap 0.13.1; doctor passed. Real DeepSeek V4.1 Flash
-  Free runs through `oc-run --standalone` answered with built-in `explore`, and
-  `deniz/worker -w` wrote and verified a file in its worktree. A fresh install
-  namespaces Deniz's agents (`deniz/worker`), and an unknown `--agent` fails
-  with `Agent not found` rather than falling back.
+  [v0.5.0](https://github.com/Deniz1923/opencode-kit/tree/v0.5.0) are public.
+  v0.5.0 adds OpenCode 2.4.6, 2.5.0 and 2.6.7 support, auto mode, the denial of
+  Code Mode `session.create`/`session.prompt` (a workspace bypass on OpenCode
+  2.6), Superpowers 7.1.0, Ponytail 5.4.0, compaction that reuses the prompt
+  cache, and `npm run check:opencode`. Before tagging, a clone of the release
+  commit was installed into a disposable home and checked; see the v0.5.0 row in
+  the verification record. A fresh install namespaces Deniz's agents
+  (`deniz/worker`), and an unknown `--agent` fails with `Agent not found`
+  rather than falling back.
 - Deniz's existing installation uses its own `build`, `chat`, `plan`, and
   specialist IDs with the managed sandbox, workflow, Ponytail, optional usage
   dashboard, and Superpowers. Existing delegation depth 2 was preserved. A
@@ -102,6 +101,7 @@ in an ordinary message does not trigger the handoff guidance.
 | Superpowers 7.1.0, Ponytail 5.4.0, compaction cache prefix (2026-12-22) | Superpowers 7.1.0 also injects its bootstrap on `compaction` and `generate`, so the adapter now gates all three hooks; otherwise Chat, Build and auto mode reviews would have received it. The sandbox plugin trimmed tools only on `context`: Chat sent 13 tools per turn but 23 when compacting, which breaks the provider's prompt-cache prefix. It now trims all three request kinds the same way. `classify` (new in 2.6) is denied globally. Integration 60/60 (three parallel shards), `npm test` 188/188 including the packaged `doctor --full`, `npm run test:usage-ui` passed. Live: runtime `0acfdb4616340e1c24e9` (backup under `~/.config/opencode-kit/backups/2026-12-22T18-40-05-551Z-*`), doctor 10/10. Deniz's `~/.config/opencode/AGENTS.md` now replaces the `~/.claude/CLAUDE.md` fallback; it is user-owned and not in this repo. No real-model run was made. |
 | Real DeepSeek V4.1 Flash Free checks and `classify` restored (2026-12-22) | On the live 2.6.7 service: Build fixed and verified a small Python bug; `opencode.session.create` returned `Unknown tool`; `oc-run --agent worker` fixed the same bug. Compaction reused the prompt cache for Chat (14,208 of 14,848 input tokens), Plan (17,664 of 18,341) and Build (17,938 of 18,978); one earlier Chat compaction requested right after a reply got no cache hit. The `classify` denial from the previous row was removed: the kit has no equivalent, it answered three test inputs correctly on the free `opencode/jev-1.13-free` (cost 0), and it costs Code Mode agents one catalog line. The plugin only drops its ~2.7 KB direct schema for agents without Code Mode. Integration 60/60, `npm test` 188/188, usage UI passed. Live runtime `e7c110b2417942f73693` (backup `2026-12-22T18-46-41-819Z-*`), doctor 10/10. |
 | Update check and cleanup (2026-12-22) | New `test/tool-surface.json` records every agent's tools and parameters, including the searchable Code Mode catalog, on 2.6.7; `npm run check:opencode` runs the integration tests in three shards (about 50 s) and reports changes. With the session denials removed it failed and named `session.create` and `session.prompt`. `examples/systemd/` runs it when `/usr/bin/opencode` is replaced; tested end to end with a stand-in file and 2.6.7 temporarily treated as untested (61/61 in the service). `config.mjs` now drops shadowed duplicate rules: 176 to 139 live permission rules including one dead `opencode-sandbox` rule, with 36,480 compared decisions changed only for that deleted directory. 246 approval records of deleted sessions were removed (archive in the kit's `backups/`). Live backup `2026-12-22T18-57-41-652Z-*`, doctor 10/10, `npm test` 188/188. |
+| Release v0.5.0 (2026-12-22) | `npm test` 188/188, `npm run check:opencode` 61/61 with no tool changes, usage UI passed on OpenCode 2.6.7. A clone of the release commit was installed into a disposable home (`init --sandbox --agents deniz --workflow --ponytail --usage --claude-skill --apply`); doctor passed 10/10. Real DeepSeek V4.1 Flash Free runs through `oc-run --standalone`: `explore` found the seeded bug, `deniz/worker -w` fixed and verified it in its worktree, and an unknown agent failed with `Agent not found`. Only this row was added after that check. |
 
 The local scripted suite uses no provider quota. The two HY4 runs used fresh
 disposable sessions. They measure the handoff behavior only.

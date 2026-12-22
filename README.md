@@ -23,7 +23,7 @@ after an OpenCode upgrade.
 Clone the repository:
 
 ```sh
-git clone --branch v0.4.0 https://github.com/Deniz1923/opencode-kit.git
+git clone --branch v0.5.0 https://github.com/Deniz1923/opencode-kit.git
 cd opencode-kit
 npm ci --ignore-scripts
 node cli.mjs init
@@ -508,7 +508,7 @@ After reviewing a tool change, record it with
 npm test
 npm run test:opencode
 npm pack --ignore-scripts
-npm install --global ./opencode-workspace-sandbox-0.4.0.tgz --ignore-scripts
+npm install --global ./opencode-workspace-sandbox-0.5.0.tgz --ignore-scripts
 opencode-kit init
 ```
 
