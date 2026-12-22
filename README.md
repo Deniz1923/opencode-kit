@@ -14,9 +14,9 @@ verification, and next harness work.
 ## Install
 
 The installer targets **Linux x86-64** and requires Git and Node.js 22+.
-The sandbox supports OpenCode **2.1.3, 2.1.4, 2.2.1, 2.2.3, 2.2.4, 2.3.2, 2.4.1, 2.4.2, 2.4.3, 2.4.6 and 2.5.0**
+The sandbox supports OpenCode **2.1.3, 2.1.4, 2.2.1, 2.2.3, 2.2.4, 2.3.2, 2.4.1, 2.4.2, 2.4.3, 2.4.6, 2.5.0 and 2.6.7**
 with bubblewrap **0.13.1**. The optional usage dashboard supports **2.2.4, 2.3.2, 2.4.1, 2.4.2,
-2.4.3, 2.4.6 and 2.5.0**. Agent packs, text skills, and the Claude Code subagent skill can be
+2.4.3, 2.4.6, 2.5.0 and 2.6.7**. Agent packs, text skills, and the Claude Code subagent skill can be
 installed separately. Preview, removal and transaction recovery remain available
 after an OpenCode upgrade.
 
@@ -159,7 +159,9 @@ Each session records its initial workspace independently of its current location
 On OpenCode 2.3.0, moving through Code Mode can prompt for access to the
 destination directory. Approve that request to complete the move.
 Moving a session, including through Code Mode, does not authorize another writable
-directory. The agent uses `workspace_approve` to request approval for an exact
+directory. Code Mode's `opencode.session.create` and `opencode.session.prompt`
+(on by default since OpenCode 2.6.0) are denied globally, because a new session in
+another directory would start with that directory as its approved workspace. The agent uses `workspace_approve` to request approval for an exact
 additional directory. Rejection grants nothing; approval lasts for that session
 across restarts and retains the agent's existing profile. Plan still writes only
 its planning folders, and readers remain read-only. Subagents inherit their
@@ -405,7 +407,7 @@ Install the optional dashboard with `node cli.mjs init --usage --apply --restart
 when your current OpenCode work is finished. Open a session and run `/usage-live`.
 It shows observed request tokens, caching, retries, timing, costs and agent/model
 totals using live metadata. Provider billing and missing cache information stay
-unknown. It requires OpenCode 2.2.4, 2.3.2, 2.4.1, 2.4.2, 2.4.3, 2.4.6, or 2.5.0 and adds no model calls or prompt instructions.
+unknown. It requires OpenCode 2.2.4, 2.3.2, 2.4.1, 2.4.2, 2.4.3, 2.4.6, 2.5.0, or 2.6.7 and adds no model calls or prompt instructions.
 See [usage dashboard](docs/usage-dashboard.md) for controls, installation options
 and the observation window. Your existing `/usage` and `/stats` remain available.
 

@@ -5,7 +5,7 @@ import { planInstall, listInstalled, claudeSkillDir } from './install.mjs';
 import { loadPolicy } from '../policy.mjs';
 import { runSandbox, inspectScratchHealth } from '../sandbox.mjs';
 
-export const TESTED = { opencode: ['2.1.3', '2.1.4', '2.2.1', '2.2.3', '2.2.4', '2.3.2', '2.4.1', '2.4.2', '2.4.3', '2.4.6', '2.5.0'], bwrap: ['0.13.1'] };
+export const TESTED = { opencode: ['2.1.3', '2.1.4', '2.2.1', '2.2.3', '2.2.4', '2.3.2', '2.4.1', '2.4.2', '2.4.3', '2.4.6', '2.5.0', '2.6.7'], bwrap: ['0.13.1'] };
 export const supportedPlatform = (platform = process.platform, arch = process.arch) => platform === 'linux' && arch === 'x64';
 function version(command) {
   const r = spawnSync(command, ['--version'], { encoding: 'utf8', timeout: 5000 });
@@ -20,7 +20,7 @@ export function checkCompatibility() {
   return result;
 }
 export function checkUsageCompatibility() {
-  const tested = ['2.2.4', '2.3.2', '2.4.1', '2.4.2', '2.4.3', '2.4.6', '2.5.0'];
+  const tested = ['2.2.4', '2.3.2', '2.4.1', '2.4.2', '2.4.3', '2.4.6', '2.5.0', '2.6.7'];
   const installed = version('opencode');
   if (!tested.includes(installed)) throw new Error('The usage dashboard requires OpenCode ' + tested.join(' or ') + '; found ' + installed);
   return installed;
@@ -31,10 +31,12 @@ export async function doctor(paths, { execute = true } = {}) {
   let installed;
   try { installed = listInstalled(paths); } catch (e) { check('state', false, e.message); return checks; }
   const sandbox = installed.some(c => c.id === 'sandbox');
+  // A customized Claude skill has its own check and says nothing about the OpenCode components.
+  const configConflicts = plan => plan.conflicts.filter(c => !c.key.startsWith('claude-skill:'));
   if (installed.some(c => c.id === 'ponytail')) {
     try {
       const plan = planInstall(paths, {});
-      check('Ponytail skills', !plan.conflicts.length, 'Ponytail 5.3.3; native text skills; main mode explicit-only; existing agent permissions retained');
+      check('Ponytail skills', !configConflicts(plan).length, 'Ponytail 5.3.3; native text skills; main mode explicit-only; existing agent permissions retained');
     } catch (e) { check('Ponytail skills', false, e.message); }
   }
   if (installed.some(c => c.id === 'claude-skill')) {
@@ -57,7 +59,7 @@ export async function doctor(paths, { execute = true } = {}) {
   if(installed.some(c=>c.id==='usage')){
     try{
       const v=checkUsageCompatibility(),plan=planInstall(paths,{});
-      check('usage dashboard',!plan.conflicts.length,'OpenCode '+v+'; /usage-live; live metadata only; no history backfill');
+      check('usage dashboard',!configConflicts(plan).length,'OpenCode '+v+'; /usage-live; live metadata only; no history backfill');
     }catch(e){check('usage dashboard',false,e.message);}
   }
   if (!sandbox) { check('sandbox', true, 'not installed: kit does not isolate agent commands'); return checks; }
@@ -67,7 +69,8 @@ export async function doctor(paths, { execute = true } = {}) {
   catch (e) { check('trusted agent profiles', false, e.message); }
   try {
     const plan = planInstall(paths, {});
-    check('managed settings and code', !plan.conflicts.length, plan.conflicts.length ? 'Managed settings changed; review an update preview' : 'Native shell hard policy and managed settings match the installation');
+    const changed = configConflicts(plan).length;
+    check('managed settings and code', !changed, changed ? 'Managed settings changed; review an update preview' : 'Native shell hard policy and managed settings match the installation');
   } catch (e) { check('managed settings and code', false, e.message); }
   if (policy) {
     const scratch = inspectScratchHealth(policy.scratchRoot);

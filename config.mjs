@@ -124,6 +124,10 @@ export function migrateConfig(input, { home = os.homedir(), pluginPath = INSTALL
     { action: 'webfetch', resource: '*', effect: 'allow' },
     { action: 'websearch', resource: '*', effect: 'allow' },
     { action: 'automation_*', resource: '*', effect: 'deny' },
+    // A session created in, or prompted from, another directory gets that directory as its workspace without
+    // workspace_approve. OpenCode 2.6 raises no permission event for these and ignores 'ask'; only a deny removes them.
+    { action: 'opencode_session_create', resource: '*', effect: 'deny' },
+    { action: 'opencode_session_prompt', resource: '*', effect: 'deny' },
     { action: 'generate_image', resource: '*', effect: 'deny' },
     { action: 'generate_video', resource: '*', effect: 'deny' },
     ...dataDirs.flatMap(dir => [

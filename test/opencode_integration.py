@@ -586,6 +586,19 @@ class AgentIntegration(unittest.TestCase):
         self.assertFalse((second / 'code-mode-escape').exists(), json.dumps(context)[-3000:])
         self.assertIn('approved workspaces', json.dumps(context))
 
+    def test_code_mode_cannot_open_a_session_in_an_unapproved_workspace(self):
+        self.config()
+        second = self.root / 'unapproved-project'; second.mkdir()
+        self.model.steps = [{'tool': 'execute', 'arguments': {'code':
+            'const out = [];'
+            'try { out.push(await tools.opencode.session.create({directory:' + json.dumps(str(second)) + ', agent:"build"})); } catch (e) { out.push(String(e)); }'
+            'try { out.push(await tools.opencode.session.prompt({sessionID, prompt:"x"})); } catch (e) { out.push(String(e)); }'
+            'return out;'}}]
+        context, _ = self.finish(self.begin())
+        self.assertEqual(json.dumps(context).count('Unknown tool'), 2, json.dumps(context)[-3000:])
+        directories = {s['location']['directory'] for s in self.api('/api/session')['data']}
+        self.assertNotIn(str(second), directories)
+
     def test_child_session_inherits_parent_workspace_authority(self):
         self.config(); parent = self.begin(); self.finish(parent)
         second = self.root / 'child-destination'; second.mkdir()
