@@ -86,11 +86,16 @@ export function policyPaths(home = os.homedir(), env = process.env) {
 export function privatePaths(home = os.homedir(), env = process.env) {
   const p = policyPaths(home, env);
   const configRoot = env.XDG_CONFIG_HOME || path.join(home, '.config');
+  const inConfig = ['gh', 'gcloud', 'git/credentials', 'rclone', 'Claude', 'ai.opencode.desktop',
+    'mozilla', 'google-chrome', 'chromium', 'BraveSoftware', 'vivaldi', 'microsoft-edge'];
   return [...new Set([
-    ...['.ssh', '.aws', '.gnupg', '.config/gh', '.docker', '.kube', '.azure', '.config/gcloud',
-      '.git-credentials', '.netrc', '.npmrc', '.pypirc', '.codex', '.claude', '.claude.json',
+    ...['.ssh', '.aws', '.gnupg', '.docker', '.kube', '.azure',
+      '.git-credentials', '.netrc', '.npmrc', '.pypirc', '.pgpass', '.cargo/credentials.toml', '.codex', '.claude', '.claude.json', '.gemini',
+      '.cache/huggingface/token', '.cache/huggingface/stored_tokens', '.password-store', '.local/share/keyrings', '.local/share/kwalletd',
+      '.mozilla', '.zen', '.librewolf', '.thunderbird',
+      '.bash_history', '.zsh_history', '.python_history', '.node_repl_history', '.local/share/fish/fish_history',
       '.config/opencode', '.local/share/opencode', '.local/state/opencode'].map(n => path.join(home, n)),
-    path.join(configRoot, 'gh'), path.join(configRoot, 'gcloud'),
+    ...inConfig.flatMap(n => [path.join(home, '.config', n), path.join(configRoot, n)]),
     p.configDir, p.dataDir, p.stateDir, p.kitConfig, p.state,
   ])];
 }

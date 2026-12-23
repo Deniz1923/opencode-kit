@@ -8,7 +8,7 @@ import { policyPaths } from './policy.mjs';
 import { parseModel, readAutoMode } from './automode.mjs';
 import { readAgentPack, fetchAgentSource } from './kit/packs.mjs';
 import { planInstall, applyPlan, planRemoval, listInstalled, installedSelection, recover } from './kit/install.mjs';
-import { doctor, supportedPlatform, checkCompatibility,checkUsageCompatibility } from './kit/doctor.mjs';
+import { doctor, supportedPlatform, checkCompatibility, checkUsageCompatibility, TESTED_USAGE } from './kit/doctor.mjs';
 export { supportedPlatform };
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const help = `OpenCode kit (Linux x86-64)
@@ -30,7 +30,7 @@ Options:
   --agents SOURCE    Include a data-only agent pack (repeatable)
   --namespace NAME   Namespace for an added pack
   --workflow         Include optional todo/delegation preferences
-  --usage            Include the metadata-only /usage-live dashboard (OpenCode 2.2.4, 2.3.2, 2.4.1, 2.4.2, 2.4.3, 2.4.6, 2.5.0, or 2.6.7)
+  --usage            Include the metadata-only /usage-live dashboard (OpenCode ${TESTED_USAGE.join(', ')})
   --ponytail         Include optional Ponytail 5.4.0 text skills (no hooks)
   --claude-skill     Install ~/.claude/skills/opencode-subagent for Claude Code
   --profile ID=ROLE  read-only, planner, or workspace-write (repeatable)

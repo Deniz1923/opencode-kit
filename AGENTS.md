@@ -5,7 +5,7 @@ release, architecture, live setup, verification, and open work. Use the
 [README](README.md) for install and update commands.
 
 - Work from this checkout. The earlier sandbox and kit checkouts shared one
-  Git history. Historical implementation notes and the old branch are in Git.
+  Git history. Historical implementation notes, rollout records and the old branch are in Git.
 - Keep credentials, live configuration, chats, backups, and generated artifacts
   out of Git. Do not inspect saved chats. Use disposable config and model
   sessions for tests.

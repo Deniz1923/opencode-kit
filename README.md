@@ -14,9 +14,9 @@ verification, and next harness work.
 ## Install
 
 The installer targets **Linux x86-64** and requires Git and Node.js 22+.
-The sandbox supports OpenCode **2.1.3, 2.1.4, 2.2.1, 2.2.3, 2.2.4, 2.3.2, 2.4.1, 2.4.2, 2.4.3, 2.4.6, 2.5.0 and 2.6.7**
-with bubblewrap **0.13.1**. The optional usage dashboard supports **2.2.4, 2.3.2, 2.4.1, 2.4.2,
-2.4.3, 2.4.6, 2.5.0 and 2.6.7**. Agent packs, text skills, and the Claude Code subagent skill can be
+The sandbox supports only OpenCode and bubblewrap versions it was tested with: the
+`TESTED` list in [kit/doctor.mjs](kit/doctor.mjs), currently up to OpenCode **2.6.7** with
+bubblewrap **0.13.1**. The optional usage dashboard needs 2.2.4 or later from that list. Agent packs, text skills, and the Claude Code subagent skill can be
 installed separately. Preview, removal and transaction recovery remain available
 after an OpenCode upgrade.
 
@@ -196,7 +196,8 @@ coordination leases are PID-tracked and self-recover after process crashes.
 While writable commands or background jobs run, temporary read-only placeholder
 entries for absent reserved config files are held on disk (hidden from
 `git status` inside the sandbox, though visible to `ls`/`find`/snapshots until
-all active jobs finish).
+all active jobs finish). Entries left by a crash or a copied project are removed by the
+next writable command there.
 
 ## Auto mode
 
@@ -216,7 +217,9 @@ node cli.mjs auto off    # asks go back to you
 
 Reviewers are tried in order. A quota error, missing model, 30-second
 timeout or unclear reply moves on to the next one, so a free model that
-expires simply drops out. Setting a new list replaces the old one. The list
+expires simply drops out. The Claude Code skill's `oc-run` uses the same list as
+fallback models for the work itself, when a listed provider's model fails before
+the run changed anything. Setting a new list replaces the old one. The list
 lives in `~/.config/opencode-kit/auto-mode.json`, which agents can neither
 read nor edit. It is read on every ask, so changes need no restart.
 Archived sessions, including headless `opencode run --archived` runs such as
@@ -408,7 +411,7 @@ Install the optional dashboard with `node cli.mjs init --usage --apply --restart
 when your current OpenCode work is finished. Open a session and run `/usage-live`.
 It shows observed request tokens, caching, retries, timing, costs and agent/model
 totals using live metadata. Provider billing and missing cache information stay
-unknown. It requires OpenCode 2.2.4, 2.3.2, 2.4.1, 2.4.2, 2.4.3, 2.4.6, 2.5.0, or 2.6.7 and adds no model calls or prompt instructions.
+unknown. It requires a tested OpenCode version from 2.2.4 on and adds no model calls or prompt instructions.
 See [usage dashboard](docs/usage-dashboard.md) for controls, installation options
 and the observation window. Your existing `/usage` and `/stats` remain available.
 
@@ -425,8 +428,11 @@ falls back to Bash for a missing configured shell wrapper, so wrappers are not
 used as a boundary.
 
 The OS sandbox blocks network and host Unix sockets, uses minimal devices,
-makes the host read-only, protects existing Git/config/plugin paths, masks common
-credentials and allows only selected environment variables. Workspace-write can
+makes the host read-only, protects existing Git/config/plugin paths, and allows only
+selected environment variables. It masks common credential stores, browser profiles,
+keyrings, Hugging Face and Cargo tokens, and shell histories; the list is
+`privatePaths` in [policy.mjs](policy.mjs). Everything else in your home directory
+stays readable to commands, so add unusual secret locations there. Workspace-write can
 delete ordinary project files. Planner gets only its output folders plus scratch.
 Missing bwrap fails closed. Kernel/bwrap vulnerabilities remain possible.
 
@@ -496,8 +502,8 @@ systemctl --user daemon-reload
 systemctl --user enable --now opencode-kit-check.path
 ```
 
-The service expects the checkout in `~/Projects/opencode-kit`. Updates installed
-while you are logged out do not trigger it.
+The service expects the checkout in `~/Projects/opencode-kit`. It also runs at
+login, to catch updates installed while you were logged out.
 
 After reviewing a tool change, record it with
 `UPDATE_TOOL_SURFACE=1 python3 test/opencode_integration.py AgentIntegration.test_agent_tools_match_the_reviewed_list`.

@@ -104,6 +104,18 @@ function removePlaceholderIfUnchanged({ file, kind, ino, dev }) {
     else if (stat.isFile() && fs.readFileSync(file, 'utf8') === '{}\n') fs.unlinkSync(file);
   } catch { /* Preserve anything changed or replaced by another host process. */ }
 }
+// A crash, a reboot or a copied project can leave placeholders without a lease.
+function isAbandonedPlaceholder(file, kind) {
+  const stat = fs.lstatSync(file);
+  if (stat.uid !== process.getuid() || (stat.mode & 0o222)) return false;
+  return kind === 'dir' ? stat.isDirectory() && !fs.readdirSync(file).length
+    : stat.isFile() && stat.size === 3 && fs.readFileSync(file, 'utf8') === '{}\n';
+}
+// Another user's directory that this user cannot enter, such as a container's data volume.
+function isSealed(directory) {
+  if (fs.lstatSync(directory).uid === process.getuid()) return false;
+  try { fs.accessSync(directory, fs.constants.X_OK); return false; } catch { return true; }
+}
 function pruneDeadLeases(leases) {
   const aliveFiles = new Set();
   const deadPlaceholders = [];
@@ -483,7 +495,7 @@ async function scanTree(rootDir, mounts, placeholderDirs, workspace, cwd, unsafe
           try {
             entries = await fs.promises.readdir(directory, { withFileTypes: true });
           } catch (err) {
-            if (directory !== rootDir && (err.code === 'ENOENT' || err.code === 'ENOTDIR')) return;
+            if (directory !== rootDir && (err.code === 'ENOENT' || err.code === 'ENOTDIR' || (err.code === 'EACCES' && isSealed(directory)))) return;
             throw err;
           }
           let hasReserved = false;
@@ -635,38 +647,51 @@ export async function spawnSandbox({
         for (const entry of Object.values(leases)) {
           for (const p of entry.placeholders ?? []) livePlaceholders.set(p.file, p);
         }
-        const mine = [];
-        for (const directory of placeholderDirs) {
-          for (const [name, kind] of RESERVED) {
-            if (name === '.git' && directory !== workspace) continue;
-            const file = path.join(directory, name);
-            const tracked = livePlaceholders.get(file);
-            if (tracked) {
-              const st = fs.lstatSync(file, { throwIfNoEntry: false });
-              if (st && st.ino === tracked.ino && st.dev === tracked.dev) {
-                mine.push(tracked);
-                protectedPaths.add(file);
-                continue;
+        const mine = [], created = [];
+        const track = (file, kind) => {
+          const st = fs.lstatSync(file);
+          const record = { file, kind, ino: st.ino, dev: st.dev };
+          mine.push(record);
+          livePlaceholders.set(file, record);
+          protectedPaths.add(file);
+          return record;
+        };
+        try {
+          for (const directory of placeholderDirs) {
+            for (const [name, kind] of RESERVED) {
+              if (name === '.git' && directory !== workspace) continue;
+              const file = path.join(directory, name);
+              const tracked = livePlaceholders.get(file);
+              if (tracked) {
+                const st = fs.lstatSync(file, { throwIfNoEntry: false });
+                if (st && st.ino === tracked.ino && st.dev === tracked.dev) {
+                  mine.push(tracked);
+                  protectedPaths.add(file);
+                  continue;
+                }
               }
-            }
-            try {
-              if (kind === 'dir') fs.mkdirSync(file, { mode: 0o555 });
-              else fs.writeFileSync(file, '{}\n', { flag: 'wx', mode: 0o444 });
-              const st = fs.lstatSync(file);
-              const record = { file, kind, ino: st.ino, dev: st.dev };
-              mine.push(record);
-              livePlaceholders.set(file, record);
-              protectedPaths.add(file);
-            } catch (e) {
-              if (e.code !== 'EEXIST') throw e;
-              if (fs.lstatSync(file).isSymbolicLink()) {
-                const resolved = resolveReservedSymlink(file, name, workspace, unsafeSymlinkTargets);
-                if (resolved) protectedPaths.add(resolved);
-              } else {
-                protectedPaths.add(file);
+              try {
+                if (kind === 'dir') fs.mkdirSync(file, { mode: 0o555 });
+                else fs.writeFileSync(file, '{}\n', { flag: 'wx', mode: 0o444 });
+                created.push(track(file, kind));
+              } catch (e) {
+                // Nothing can be reserved in an unwritable directory, so mount it read-only: the command cannot chmod it either.
+                if (['EACCES', 'EPERM', 'EROFS'].includes(e.code)) { protectedPaths.add(directory); break; }
+                if (e.code !== 'EEXIST') throw e;
+                if (fs.lstatSync(file).isSymbolicLink()) {
+                  const resolved = resolveReservedSymlink(file, name, workspace, unsafeSymlinkTargets);
+                  if (resolved) protectedPaths.add(resolved);
+                } else if (isAbandonedPlaceholder(file, kind)) {
+                  track(file, kind);
+                } else {
+                  protectedPaths.add(file);
+                }
               }
             }
           }
+        } catch (e) {
+          for (const placeholder of created.reverse()) removePlaceholderIfUnchanged(placeholder);
+          throw e;
         }
         leases[leaseId] = { pid: process.pid, createdAt: Date.now(), placeholders: mine };
         writeLeases(leasesFile, leases);

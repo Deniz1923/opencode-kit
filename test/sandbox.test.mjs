@@ -553,3 +553,45 @@ test('verified OpenCode worktrees run in bwrap while masking opencode.db and sib
   const forged = await runSandbox({ ...o, workspace: forgedWt, env, command: 'pwd' });
   assert.notEqual(forged.exit_code, 0);
 });
+
+test('browser profiles, keyrings, stored tokens and shell histories are masked', async t => {
+  const o = fixture(t);
+  const files = ['.config/BraveSoftware/Cookies', '.zen/profile/cookies.sqlite', '.mozilla/firefox/logins.json', '.local/share/keyrings/login.keyring',
+    '.cache/huggingface/token', '.cargo/credentials.toml', '.gemini/oauth_creds.json', '.zsh_history', '.local/share/fish/fish_history'].map(f => path.join(o.home, f));
+  const model = path.join(o.home, '.cache/huggingface/hub/model');
+  for (const file of [...files, model]) { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, 'SYNTHETIC-PRIVATE-SENTINEL'); }
+  const r = await runSandbox({ ...o, command: 'cat ' + files.map(q).join(' ') + ' 2>/dev/null; test -s ' + q(model) + ' && printf model-readable' });
+  assert.equal(r.content, 'model-readable');
+});
+
+test('a read-only folder with Git metadata neither breaks the shell nor leaves placeholders behind', async t => {
+  const o = fixture(t), locked = path.join(o.workspace, 'locked');
+  fs.mkdirSync(path.join(locked, '.git'), { recursive: true });
+  fs.chmodSync(locked, 0o555);
+  let r;
+  try { r = await runSandbox({ ...o, command: 'touch ok; ! chmod u+w locked; ! mkdir locked/.claude' }); }
+  finally { fs.chmodSync(locked, 0o755); }
+  assert.equal(r.exit_code, 0, r.content);
+  assert.deepEqual(fs.readdirSync(o.workspace).sort(), ['locked', 'ok']);
+  assert.deepEqual(fs.readdirSync(locked), ['.git']);
+});
+
+test('a failed placeholder setup removes the placeholders it already created', async t => {
+  const o = fixture(t), original = fs.writeFileSync;
+  fs.writeFileSync = function(file, ...args) {
+    if (String(file).endsWith('.mcp.json')) throw Object.assign(new Error('ENOSPC: disk full'), { code: 'ENOSPC' });
+    return original.call(this, file, ...args);
+  };
+  try { await assert.rejects(runSandbox({ ...o, command: 'true' }), /ENOSPC/); }
+  finally { fs.writeFileSync = original; }
+  assert.deepEqual(fs.readdirSync(o.workspace), []);
+});
+
+test('placeholders that lost their lease are removed, similar user files are kept', async t => {
+  const o = fixture(t), at = name => path.join(o.workspace, name);
+  fs.writeFileSync(at('opencode.json'), '{}\n', { mode: 0o444 }); fs.mkdirSync(at('.claude'), { mode: 0o555 });
+  fs.writeFileSync(at('.mcp.json'), '{}\n', { mode: 0o644 }); fs.mkdirSync(at('.agents'));
+  const r = await runSandbox({ ...o, command: '! touch opencode.json; ! touch .mcp.json; ! touch .claude/x' });
+  assert.equal(r.exit_code, 0, r.content);
+  assert.deepEqual(fs.readdirSync(o.workspace).sort(), ['.agents', '.mcp.json']);
+});

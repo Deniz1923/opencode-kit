@@ -6,6 +6,8 @@ import { loadPolicy } from '../policy.mjs';
 import { runSandbox, inspectScratchHealth } from '../sandbox.mjs';
 
 export const TESTED = { opencode: ['2.1.3', '2.1.4', '2.2.1', '2.2.3', '2.2.4', '2.3.2', '2.4.1', '2.4.2', '2.4.3', '2.4.6', '2.5.0', '2.6.7'], bwrap: ['0.13.1'] };
+// The usage dashboard needs the plugin API of 2.2.4 and later.
+export const TESTED_USAGE = TESTED.opencode.slice(TESTED.opencode.indexOf('2.2.4'));
 export const supportedPlatform = (platform = process.platform, arch = process.arch) => platform === 'linux' && arch === 'x64';
 function version(command) {
   const r = spawnSync(command, ['--version'], { encoding: 'utf8', timeout: 5000 });
@@ -20,9 +22,8 @@ export function checkCompatibility() {
   return result;
 }
 export function checkUsageCompatibility() {
-  const tested = ['2.2.4', '2.3.2', '2.4.1', '2.4.2', '2.4.3', '2.4.6', '2.5.0', '2.6.7'];
   const installed = version('opencode');
-  if (!tested.includes(installed)) throw new Error('The usage dashboard requires OpenCode ' + tested.join(' or ') + '; found ' + installed);
+  if (!TESTED_USAGE.includes(installed)) throw new Error('The usage dashboard requires OpenCode ' + TESTED_USAGE.join(' or ') + '; found ' + installed);
   return installed;
 }
 export async function doctor(paths, { execute = true } = {}) {

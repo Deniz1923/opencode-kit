@@ -1,5 +1,7 @@
 [Unit]
 Description=Watch for OpenCode updates
+# Also check once at login: updates installed while logged out trigger nothing.
+Wants=opencode-kit-check.service
 
 [Path]
 PathChanged=/usr/bin/opencode

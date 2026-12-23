@@ -144,14 +144,6 @@ export function migrateConfig(input, { home = os.homedir(), pluginPath = INSTALL
     { action: 'read', resource: '*.env.example', effect: 'allow' },
     ...['**/opencode.json', '**/opencode.jsonc', '**/.opencode/**', '**/.agents/**', '**/.claude/**', '**/.mcp.json'].map(resource => ({ action: 'edit', resource, effect: 'ask' })),
   ];
-  const sensitive = ['.ssh', '.aws', '.gnupg', '.config/gh', '.docker', '.kube', '.azure', '.config/gcloud',
-    '.local/state/opencode', '.codex', '.claude'];
-  for (const name of sensitive) for (const action of ['read', 'edit']) {
-    additions.push({ action, resource: path.join(home, name, '**'), effect: 'deny' });
-  }
-  for (const name of ['.git-credentials', '.netrc', '.npmrc', '.pypirc', '.claude.json', '.config/opencode/service.json']) {
-    for (const action of ['read', 'edit']) additions.push({ action, resource: path.join(home, name), effect: 'deny' });
-  }
   const immutable = [...new Set([path.join(home, '.config/opencode'), paths.configDir, path.join(home, '.cache/opencode'), paths.kitConfig, paths.store, pluginPath])];
   for (const name of immutable) additions.push({ action: 'edit', resource: name + '/**', effect: 'deny' });
   // OpenCode writes desktop-browser captures here; the rest of its cache holds loadable code and stays immutable.
