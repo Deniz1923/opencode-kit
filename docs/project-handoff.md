@@ -8,7 +8,7 @@ v0.5.0 were removed from the tree; read them with `git show v0.5.0:docs/project-
 ## Release and installed setup
 
 - [GitHub repository](https://github.com/Deniz1923/opencode-kit) and
-  [v0.5.0](https://github.com/Deniz1923/opencode-kit/tree/v0.5.0) are public. Releases are
+  [v0.5.1](https://github.com/Deniz1923/opencode-kit/tree/v0.5.1) are public. Releases are
   tags without a GitHub release page.
 - Deniz's installation uses its own `build`, `chat`, `plan`, and specialist IDs with the
   managed sandbox, workflow, Ponytail, usage dashboard, Superpowers and the Claude Code skill.
@@ -71,7 +71,7 @@ Keep this to the latest result per area; Git has the rest.
 | Live rollout (2026-12-23) | `update --apply --restart` over v0.5.0 (backup `2026-12-23T12-39-35-899Z-*`), doctor 10/10. A real DeepSeek V4.1 Flash Free `worker` run through `oc-run` found the private stores masked and left no placeholders beside a read-only `.git` folder. |
 | `oc-run` model fallback (2026-12-23) | A real `worker -w` run on a missing model moved to DeepSeek V4.1 Flash Free, fixed the bug and left one worktree; a missing `llamacpp` model did not fall back. The usage-limit case is covered by a unit test using the error shape OpenCode 2.6.7 reports, not by a real limit. |
 | Auto mode (2026-12-12) | Allow, refusal shown to the user, quota fallback and skipped headless runs all checked live. Reviewer results are in the README. |
-| Clean install (2026-12-22) | v0.5.0 from a clone into a disposable home: doctor 10/10, real `explore` and `deniz/worker -w` runs passed. |
+| Clean install (2026-12-23) | v0.5.1 from a clone into a disposable home: doctor 10/10; a real `deniz/worker` run through `oc-run --standalone` fell back from a missing model and fixed the bug. Only this row was added after that check. |
 
 Lessons that still apply:
 
