@@ -14,6 +14,7 @@ cd <project> && timeout 900 ~/.claude/skills/opencode-subagent/scripts/oc-run --
 `oc-run` passes everything to `opencode run`, and adds `--archived`, `--title "${OC_TITLE:-subagent}"` (skips the extra title-generation LLM call) and `--format json`. It refuses `--auto`.
 - **stdout**: only the assistant's final text.
 - **stderr**: `[oc-run] REFUSED:` / `tool error:` lines for every rejected permission or failed tool, then a footer: `session=… steps=… tokens in=… cache_read=… out=…`.
+- Model fallback: if a model fails (usage limit, unavailable) before the child did anything but read, `oc-run` starts over with the next model from the user's auto mode list (`opencode-kit auto`) and prints `[oc-run] <model> failed: …; trying <next>`. Report which model answered. It never falls back from a provider outside that list (so local models stay local), in a `-s` follow-up, or after an edit or shell command: check `git status`, then decide yourself.
 - On SIGTERM/timeout it kills the client and interrupts the server-side session, so nothing keeps burning tokens. On a non-zero exit it keeps the raw JSONL log and prints its path.
 
 ## Models

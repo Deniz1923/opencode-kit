@@ -16,13 +16,14 @@ const FAKE = `#!/usr/bin/env bash
 if [ "$1" = api ]; then echo "$*" >> "$OC_FAKE_DIR/api.log"; exit 0; fi
 echo "$*" >> "$OC_FAKE_DIR/run.log"
 if [ "$OC_FAKE_MODE" = hang ]; then echo '{"type":"step_start","sessionID":"ses_hang","part":{}}'; exec sleep 30; fi
+if [ -n "$OC_FAKE_FAIL" ] && [[ "$*" =~ $OC_FAKE_FAIL ]]; then cat "$OC_FAKE_DIR/fail.jsonl"; exit 1; fi
 cat "$OC_FAKE_OUTPUT"; exit "\${OC_FAKE_EXIT:-0}"
 `;
 function setup(t, extra = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'oc-run-')); t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   fs.mkdirSync(dir + '/bin'); fs.mkdirSync(dir + '/tmp');
   fs.writeFileSync(dir + '/bin/opencode', FAKE, { mode: 0o755 });
-  const env = { ...process.env, PATH: `${dir}/bin:${process.env.PATH}`, TMPDIR: dir + '/tmp', OC_FAKE_DIR: dir, OC_FAKE_OUTPUT: recorded, ...extra };
+  const env = { ...process.env, PATH: `${dir}/bin:${process.env.PATH}`, TMPDIR: dir + '/tmp', XDG_CONFIG_HOME: dir + '/config', OC_FAKE_DIR: dir, OC_FAKE_OUTPUT: recorded, ...extra };
   const run = (...args) => spawnSync(ocRun, args, { env, encoding: 'utf8', timeout: 20000 });
   const read = name => fs.existsSync(path.join(dir, name)) ? fs.readFileSync(path.join(dir, name), 'utf8') : '';
   return { dir, env, run, read };
@@ -86,4 +87,28 @@ test('oc-run interrupts the server-side session and stops the client on SIGTERM'
   assert.ok(Date.now() - started < 10000, 'oc-run waited for the hung client instead of killing it');
   assert.match(read('api.log'), /^api POST \/api\/session\/ses_hang\/interrupt --data \{\}$/m);
   assert.match(stderr, /\[oc-run\] interrupted session=ses_hang/);
+});
+
+test('oc-run falls back through the auto mode models only when a listed model failed before doing anything', { skip: !hasJq && 'jq missing' }, t => {
+  const { dir, run, read } = setup(t, { OC_FAKE_FAIL: '(free/a|go/b|local/x)( |$)' });
+  fs.mkdirSync(dir + '/config/opencode-kit', { recursive: true });
+  fs.writeFileSync(dir + '/config/opencode-kit/auto-mode.json', JSON.stringify({ models: ['free/a', 'go/b', 'go/c'] }));
+  const fail = (type, ...tools) => fs.writeFileSync(dir + '/fail.jsonl', [...tools.map(tool => ({ type: 'tool_use', part: { tool, state: { status: 'completed' } } })),
+    { type: 'error', sessionID: 'ses_f', error: { type, message: 'Free usage limit reached' } }].map(e => JSON.stringify(e) + '\n').join(''));
+  const models = () => { const used = [...read('run.log').matchAll(/(?:-m |--model=)(\S+)/g)].map(m => m[1]); fs.rmSync(dir + '/run.log'); return used; };
+
+  fail('provider.free-limit', 'read');
+  const r = run('--agent', 'worker', '-m', 'free/a', 'brief');
+  assert.equal(r.status, 0, r.stderr); assert.equal(r.stdout, 'DONE\n');
+  assert.match(r.stderr, /free\/a failed: Free usage limit reached; trying go\/b\n.*go\/b failed: .*trying go\/c/);
+  assert.deepEqual(models(), ['free/a', 'go/b', 'go/c']);
+  assert.deepEqual(fs.readdirSync(dir + '/tmp'), []);
+  assert.equal(run('--model=free/a', 'brief').status, 0); assert.deepEqual(models(), ['free/a', 'go/b', 'go/c']);
+
+  assert.equal(run('-m', 'local/x', 'brief').status, 1); assert.deepEqual(models(), ['local/x'], 'an unlisted provider stays put');
+  assert.equal(run('-s', 'ses_1', '-m', 'free/a', 'brief').status, 1); assert.deepEqual(models(), ['free/a'], 'a continued session stays put');
+  fail('provider.free-limit', 'read', 'edit');
+  assert.equal(run('-m', 'free/a', 'brief').status, 1); assert.deepEqual(models(), ['free/a'], 'no restart after an edit');
+  fail('unknown');
+  assert.equal(run('-m', 'free/a', 'brief').status, 1); assert.deepEqual(models(), ['free/a'], 'not a model failure');
 });

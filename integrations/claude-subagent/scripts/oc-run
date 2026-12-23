@@ -10,8 +10,31 @@ for a in "$@"; do
   esac
 done
 
-log=$(mktemp "${TMPDIR:-/tmp}/oc-run.XXXXXX.jsonl")
-pid=""
+# Fallback models: the auto mode reviewer list, in order. Only for a model whose provider is in that list, so a
+# local/offline run never moves to a cloud model, and never inside a continued session.
+args=("$@") at=-1 model="" fallbacks=()
+for i in "${!args[@]}"; do
+  case ${args[i]} in
+    -m|--model) at=$((i + 1)); model=${args[at]:-} ;;
+    -m=*|--model=*) at=$i; model=${args[i]#*=} ;;
+  esac
+done
+for a in "$@"; do case $a in -s|-s=*|--session|--session=*|-c|--continue|--fork) model="" ;; esac; done
+if [ -n "$model" ]; then
+  mapfile -t fallbacks < <(jq -r --arg m "$model" '.models | select(any(.[]; split("/")[0] == ($m | split("/")[0]))) | .[] | select(. != $m)' \
+    "${XDG_CONFIG_HOME:-$HOME/.config}/opencode-kit/auto-mode.json" 2>/dev/null)
+fi
+# Prints the error if the model failed and the run had only read so far, so another model can start over.
+model_failure() {
+  jq -rRs '
+    [split("\n")[] | fromjson? | select(type == "object")] as $ev
+    | ([$ev[] | select(.type == "error") | .error] | last) as $e
+    | select(($e.type // "" | startswith("provider."))
+        and all($ev[] | select(.type == "tool_use") | .part.tool; IN("read", "glob", "grep", "webfetch", "websearch", "skill")))
+    | $e.message // $e.type | .[0:200]
+  ' "$log"
+}
+log="" pid=""
 first_sid() { jq -rR 'fromjson? | .sessionID // empty' "$log" | head -1; }
 
 on_signal() {
@@ -26,10 +49,22 @@ on_signal() {
 }
 trap on_signal TERM INT HUP
 
-opencode run --archived --title "${OC_TITLE:-subagent}" --format json "$@" >"$log" 2>&1 &
-pid=$!
-wait "$pid"; rc=$?
-pid=""
+while :; do
+  log=$(mktemp "${TMPDIR:-/tmp}/oc-run.XXXXXX.jsonl")
+  opencode run --archived --title "${OC_TITLE:-subagent}" --format json "${args[@]}" >"$log" 2>&1 &
+  pid=$!
+  wait "$pid"; rc=$?
+  pid=""
+  [ "$rc" -ne 0 ] && [ "${#fallbacks[@]}" -gt 0 ] || break
+  failure=$(model_failure); [ -n "$failure" ] || break
+  echo "[oc-run] $model failed: $failure; trying ${fallbacks[0]}" >&2
+  # The next attempt gets its own worktree. Without --force, Git keeps this one if it has changes.
+  worktree=$(sed 's/\x1b\[[0-9;]*m//g' "$log" | sed -n 's/^worktree //p' | head -1)
+  [ -z "$worktree" ] || git worktree remove "$worktree" >/dev/null 2>&1 || echo "[oc-run] worktree: $worktree (from the failed attempt; remove when done)" >&2
+  rm -f "$log"
+  model=${fallbacks[0]}; fallbacks=("${fallbacks[@]:1}")
+  case ${args[at]} in -m=*|--model=*) args[at]="--model=$model" ;; *) args[at]=$model ;; esac
+done
 
 # Final answer: text parts of the last step (fallback: last text part anywhere).
 answer=$(jq -rRs '
