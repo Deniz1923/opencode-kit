@@ -21,6 +21,23 @@ v0.5.0 were removed from the tree; read them with `git show v0.5.0:docs/project-
 - The launcher loads versioned runtime code from the managed store, so this checkout can move
   without changing the installed runtime. Run `node cli.mjs update --dry-run` before applying.
 
+## Deniz's machine since 2026-12-23
+
+The setup is finished and its checkout is being deleted. The installed runtime, `oc-run`, auto
+mode and all settings live outside the checkout and keep working. What this leaves:
+
+- The update watcher (`opencode-kit-check`) is disabled and its unit files are removed, so
+  nothing checks new OpenCode versions. OpenCode was 2.6.7, the last tested version.
+- To change, check or update the setup, clone to `~/Projects/opencode-kit`, run
+  `npm ci --ignore-scripts`, then `node cli.mjs doctor`. If OpenCode has moved past 2.6.7, run
+  `npm run check:opencode` first and follow "When OpenCode updates". Reinstall the watcher with
+  the README's commands if the checkout stays.
+- The auto mode list is `~/.config/opencode-kit/auto-mode.json`. It can be edited by hand
+  without a restart, and `oc-run` uses it for fallback models too.
+- To undo a rollout without the checkout, the previous files are in the `before` fields of
+  `transaction.json` under `~/.config/opencode-kit/backups/<time>/`.
+- `opencode/deepseek-v4.1-flash-free` is approved for real-model checks.
+
 ## Where to work
 
 | Area | Source |
@@ -69,6 +86,7 @@ Keep this to the latest result per area; Git has the rest.
 | Private stores masked (2026-12-23) | `sandbox_shell` could read browser profiles, keyrings, the Hugging Face token, Gemini login and shell histories. They are now in `privatePaths`. Of 5,460 compared permission decisions none became looser; Hugging Face model files stay readable. |
 | Sandbox setup failures (2026-12-23) | A read-only folder containing `.git`, or a container-owned folder the user cannot enter, made every `sandbox_shell` call fail, and the first also left placeholder config files in the project. Both work now, failed setups clean up, and placeholders without a lease are removed. The container case was checked by hand with a Docker-owned `0700` folder; the others have tests. |
 | Live rollout (2026-12-23) | `update --apply --restart` over v0.5.0 (backup `2026-12-23T12-39-35-899Z-*`), doctor 10/10. A real DeepSeek V4.1 Flash Free `worker` run through `oc-run` found the private stores masked and left no placeholders beside a read-only `.git` folder. |
+| Live v0.5.1 (2026-12-23) | `update --apply --restart` (backup `2026-12-23T12-54-47-497Z-*`), doctor 10/10. Real DeepSeek V4.1 Flash Free runs: `worker` and `build` fixed a bug, and auto mode approved a host `curl`. One `explore` run waited 80 s for the model's first output and hit a 100 s limit; 12 repeats, including cold servers, took 5-15 s. `oc-run` does not fall back when a model is only slow. |
 | `oc-run` model fallback (2026-12-23) | A real `worker -w` run on a missing model moved to DeepSeek V4.1 Flash Free, fixed the bug and left one worktree; a missing `llamacpp` model did not fall back. The usage-limit case is covered by a unit test using the error shape OpenCode 2.6.7 reports, not by a real limit. |
 | Auto mode (2026-12-12) | Allow, refusal shown to the user, quota fallback and skipped headless runs all checked live. Reviewer results are in the README. |
 | Clean install (2026-12-23) | v0.5.1 from a clone into a disposable home: doctor 10/10; a real `deniz/worker` run through `oc-run --standalone` fell back from a missing model and fixed the bug. Only this row was added after that check. |
@@ -93,7 +111,7 @@ The local scripted suite uses no provider quota.
 ## When OpenCode updates
 
 The installer refuses OpenCode versions missing from `TESTED` in `kit/doctor.mjs`
-("Untested opencode version ..."). On Deniz's machine the user unit
+("Untested opencode version ..."). If the watcher is installed (see the README), the user unit
 `opencode-kit-check.path` runs `test/check_update.py` when `/usr/bin/opencode` changes and
 reports by notification (`journalctl --user -u opencode-kit-check` has the output). Run it by
 hand with `npm run check:opencode`. If it lists a `TOOL CHANGE`, work out whether the tool can
@@ -105,5 +123,7 @@ OpenCode may raise no permission event for a tool, so test the denial. Once it p
 
 ## Next harness work
 
-1. Automate the [six coding evaluations](../evals/README.md) for `worker` and compare models on
+1. The kit's commands and update check need a checkout. An npm install under `~/.local` with the
+   watcher pointed at it should remove that; running the check from an installed copy is untested.
+2. Automate the [six coding evaluations](../evals/README.md) for `worker` and compare models on
    pass rate, time and tokens. Broad parity with Codex or Claude Code remains unmeasured.
