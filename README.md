@@ -114,9 +114,10 @@ This installs [SKILL.md](integrations/claude-subagent/SKILL.md) and the executab
 [scripts/oc-run](integrations/claude-subagent/scripts/oc-run) wrapper (`jq`
 required on `PATH`). It leaves `opencode.json` untouched and does not install any
 OpenCode plugins or runtime code. `oc-run` enforces `--archived --title ...
---format json`, refuses `--auto`, interrupts the session on `SIGTERM`/timeout,
-prints only the final answer on stdout, and logs refusals/errors, worktree paths
-(`-w`), and token usage on stderr—pair it with `worker` (`workspace-write`,
+--format json`, refuses `--auto`, interrupts the session on `SIGTERM` or its own
+timeout (900 s), stops when a model fails instead of switching models, prints only
+the final answer on stdout, and logs refusals/errors, reached step caps, worktree
+paths (`-w`), and token usage on stderr—pair it with `worker` (`workspace-write`,
 `escape: deny`, no `webfetch`/`websearch`) for isolated edits and `explore` for
 read-only research.
 
@@ -217,9 +218,7 @@ node cli.mjs auto off    # asks go back to you
 
 Reviewers are tried in order. A quota error, missing model, 30-second
 timeout or unclear reply moves on to the next one, so a free model that
-expires simply drops out. The Claude Code skill's `oc-run` uses the same list as
-fallback models for the work itself, when a listed provider's model fails before
-the run changed anything. Setting a new list replaces the old one. The list
+expires simply drops out. Setting a new list replaces the old one. The list
 lives in `~/.config/opencode-kit/auto-mode.json`, which agents can neither
 read nor edit. It is read on every ask, so changes need no restart.
 Archived sessions, including headless `opencode run --archived` runs such as

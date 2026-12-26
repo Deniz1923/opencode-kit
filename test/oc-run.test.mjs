@@ -89,26 +89,45 @@ test('oc-run interrupts the server-side session and stops the client on SIGTERM'
   assert.match(stderr, /\[oc-run\] interrupted session=ses_hang/);
 });
 
-test('oc-run falls back through the auto mode models only when a listed model failed before doing anything', { skip: !hasJq && 'jq missing' }, t => {
-  const { dir, run, read } = setup(t, { OC_FAKE_FAIL: '(free/a|go/b|local/x)( |$)' });
+test('oc-run stops on a failed model instead of switching, even with an auto mode list', { skip: !hasJq && 'jq missing' }, t => {
+  const { dir, run, read } = setup(t, { OC_FAKE_FAIL: 'free/a' });
   fs.mkdirSync(dir + '/config/opencode-kit', { recursive: true });
-  fs.writeFileSync(dir + '/config/opencode-kit/auto-mode.json', JSON.stringify({ models: ['free/a', 'go/b', 'go/c'] }));
-  const fail = (type, ...tools) => fs.writeFileSync(dir + '/fail.jsonl', [...tools.map(tool => ({ type: 'tool_use', part: { tool, state: { status: 'completed' } } })),
-    { type: 'error', sessionID: 'ses_f', error: { type, message: 'Free usage limit reached' } }].map(e => JSON.stringify(e) + '\n').join(''));
-  const models = () => { const used = [...read('run.log').matchAll(/(?:-m |--model=)(\S+)/g)].map(m => m[1]); fs.rmSync(dir + '/run.log'); return used; };
-
-  fail('provider.free-limit', 'read');
+  fs.writeFileSync(dir + '/config/opencode-kit/auto-mode.json', JSON.stringify({ models: ['free/a', 'go/b'] }));
+  fs.writeFileSync(dir + '/fail.jsonl', '{"type":"error","sessionID":"ses_f","error":{"type":"provider.free-limit","message":"Free usage limit reached"}}\n');
   const r = run('--agent', 'worker', '-m', 'free/a', 'brief');
-  assert.equal(r.status, 0, r.stderr); assert.equal(r.stdout, 'DONE\n');
-  assert.match(r.stderr, /free\/a failed: Free usage limit reached; trying go\/b\n.*go\/b failed: .*trying go\/c/);
-  assert.deepEqual(models(), ['free/a', 'go/b', 'go/c']);
-  assert.deepEqual(fs.readdirSync(dir + '/tmp'), []);
-  assert.equal(run('--model=free/a', 'brief').status, 0); assert.deepEqual(models(), ['free/a', 'go/b', 'go/c']);
+  assert.equal(r.status, 1); assert.equal(r.stdout, '');
+  assert.match(r.stderr, /\[oc-run\] error: .*Free usage limit reached/);
+  assert.equal(read('run.log').trim().split('\n').length, 1);
+});
 
-  assert.equal(run('-m', 'local/x', 'brief').status, 1); assert.deepEqual(models(), ['local/x'], 'an unlisted provider stays put');
-  assert.equal(run('-s', 'ses_1', '-m', 'free/a', 'brief').status, 1); assert.deepEqual(models(), ['free/a'], 'a continued session stays put');
-  fail('provider.free-limit', 'read', 'edit');
-  assert.equal(run('-m', 'free/a', 'brief').status, 1); assert.deepEqual(models(), ['free/a'], 'no restart after an edit');
-  fail('unknown');
-  assert.equal(run('-m', 'free/a', 'brief').status, 1); assert.deepEqual(models(), ['free/a'], 'not a model failure');
+test('oc-run stops at the timeout and says how to resume', { skip: !hasJq && 'jq missing' }, t => {
+  const { run, read } = setup(t, { OC_FAKE_MODE: 'hang' });
+  const r = run('--timeout', '1', '--agent', 'explore', 'x');
+  assert.equal(r.status, 143);
+  assert.match(r.stderr, /session=ses_hang steps=0/);
+  assert.match(r.stderr, /timed out after 1s: .*resume with -s ses_hang/);
+  assert.match(read('api.log'), /ses_hang\/interrupt/);
+  assert.equal(run('--timeout=15m', 'x').status, 2);
+});
+
+test('oc-run reports a reached step cap, and a project cap overrides the global one', { skip: !hasJq && 'jq missing' }, t => {
+  const { dir, run, read } = setup(t); // the recorded run has 4 steps
+  const cap = (folder, steps) => { fs.mkdirSync(folder, { recursive: true }); fs.writeFileSync(folder + '/opencode.json', JSON.stringify({ agents: { worker: { steps } } })); };
+  cap(dir + '/config/opencode', 4); fs.mkdirSync(dir + '/project');
+  const go = () => run('--dir', dir + '/project', '--agent', 'worker', 'x');
+  let r = go(); assert.equal(r.status, 0, r.stderr); assert.match(r.stderr, /step cap reached \(4\/4\).*resume with -s ses_dcdf7c290ffeEU8DUs7z5ts7Y8/);
+  assert.doesNotMatch(read('run.log'), /--dir/);
+  cap(dir + '/project', 9);
+  r = go(); assert.equal(r.status, 0, r.stderr); assert.doesNotMatch(r.stderr, /step cap/);
+});
+
+test('oc-run --allow needs a session and an existing, narrow directory', { skip: !hasJq && 'jq missing' }, t => {
+  const { dir, env, run, read } = setup(t);
+  assert.equal(run('--allow', dir, 'x').status, 2);
+  for (const broad of ['/', os.homedir(), dir + '/missing']) assert.equal(run('-s', 'ses_1', '--allow', broad, 'x').status, 2, broad);
+  assert.equal(read('api.log'), ''); assert.equal(read('run.log'), '');
+  fs.writeFileSync(dir + '/bin/opencode', FAKE.replace('exit 0; fi', `[ "$2" = GET ] && echo '{"data":{"permissions":[]}}'; exit 0; fi`), { mode: 0o755 });
+  const r = spawnSync(ocRun, ['-s', 'ses_1', '--allow', dir + '/tmp', 'x'], { env, encoding: 'utf8', timeout: 20000 });
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(read('api.log').includes(`PATCH /api/session/ses_1 --data`) && read('api.log').includes(`"${fs.realpathSync(dir)}/tmp/*"`));
 });

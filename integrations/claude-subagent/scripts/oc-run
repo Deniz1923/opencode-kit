@@ -1,41 +1,83 @@
 #!/usr/bin/env bash
 # Headless `opencode run`: enforced flags, final text on stdout, footer + refusals on stderr.
-# Usage: oc-run --agent <agent> -m <model> [-w] [-s <sessionID>] "<brief>"   (OC_TITLE overrides the title)
+# Usage: oc-run [--dir <path>] [--timeout <sec>] --agent <agent> -m <model> [-w] [-s <sessionID> [--allow <dir>]...] "<brief>"
+# Env: OC_TITLE overrides the title; OC_TIMEOUT the timeout (default 900 seconds, 0 = off).
 set -uo pipefail
+die() { echo "oc-run: $*" >&2; exit 2; }
 
-for a in "$@"; do
-  case $a in
-    --auto) echo "oc-run: --auto is never allowed (it auto-approves host escapes)" >&2; exit 2 ;;
-    --format|--format=*|--archived|--title|--title=*) echo "oc-run: $a is set by oc-run" >&2; exit 2 ;;
+args=() allow=() dir="" limit=${OC_TIMEOUT:-900}
+while [ $# -gt 0 ]; do
+  case $1 in
+    --auto|--auto=*) die "--auto is never allowed (it auto-approves host escapes)" ;;
+    --format|--format=*|--archived|--archived=*|--title|--title=*) die "$1 is set by oc-run" ;;
+    --dir|--timeout|--allow) [ $# -ge 2 ] || die "$1 needs a value"; set -- "$1=$2" "${@:3}"; continue ;;
+    --dir=*) dir=${1#*=} ;;
+    --timeout=*) limit=${1#*=} ;;
+    --allow=*) allow+=("${1#*=}") ;;
+    --) args+=("$@"); break ;;
+    *) args+=("$1") ;;
   esac
+  shift
 done
+[[ $limit =~ ^[0-9]+$ ]] || die "timeout must be whole seconds, got '$limit'"
+[ -z "$dir" ] || cd -- "$dir" || exit 2
 
-# Fallback models: the auto mode reviewer list, in order. Only for a model whose provider is in that list, so a
-# local/offline run never moves to a cloud model, and never inside a continued session.
-args=("$@") at=-1 model="" fallbacks=()
-for i in "${!args[@]}"; do
-  case ${args[i]} in
-    -m|--model) at=$((i + 1)); model=${args[at]:-} ;;
-    -m=*|--model=*) at=$i; model=${args[i]#*=} ;;
-  esac
-done
-for a in "$@"; do case $a in -s|-s=*|--session|--session=*|-c|--continue|--fork) model="" ;; esac; done
-if [ -n "$model" ]; then
-  mapfile -t fallbacks < <(jq -r --arg m "$model" '.models | select(any(.[]; split("/")[0] == ($m | split("/")[0]))) | .[] | select(. != $m)' \
-    "${XDG_CONFIG_HOME:-$HOME/.config}/opencode-kit/auto-mode.json" 2>/dev/null)
+# --allow: the caller grants a refused session access to one outside directory. Only external_directory can be
+# granted; the kit still denies private paths, writes outside the workspace and host escapes.
+if [ "${#allow[@]}" -gt 0 ]; then
+  sid=""
+  for i in "${!args[@]}"; do
+    case ${args[i]} in -s|--session) sid=${args[i+1]:-} ;; -s=*|--session=*) sid=${args[i]#*=} ;; esac
+  done
+  [ -n "$sid" ] || die "--allow needs -s <sessionID> of the refused run"
+  rules='[]'
+  for d in "${allow[@]}"; do
+    d=$(realpath -e -- "${d%/\*}") && [ -d "$d" ] || die "--allow needs an existing directory"
+    [[ $HOME/ != "${d%/}"/* ]] || die "--allow $d is too broad"
+    [[ $d != *[*?]* ]] || die "--allow does not take wildcards"
+    rules=$(jq -c --arg d "$d" '. + [{action: "external_directory", resource: ($d, $d + "/*"), effect: "allow"}]' <<<"$rules")
+  done
+  body=$(opencode api GET "/api/session/$sid" | jq -ce --argjson r "$rules" '.data | {permissions: ((.permissions // []) + $r | unique)}') \
+    && opencode api PATCH "/api/session/$sid" --data "$body" >/dev/null || die "could not grant access to $sid"
+  echo "[oc-run] allowed for $sid: ${allow[*]}" >&2
 fi
-# Prints the error if the model failed and the run had only read so far, so another model can start over.
-model_failure() {
-  jq -rRs '
-    [split("\n")[] | fromjson? | select(type == "object")] as $ev
-    | ([$ev[] | select(.type == "error") | .error] | last) as $e
-    | select(($e.type // "" | startswith("provider."))
-        and all($ev[] | select(.type == "tool_use") | .part.tool; IN("read", "glob", "grep", "webfetch", "websearch", "skill")))
-    | $e.message // $e.type | .[0:200]
-  ' "$log"
-}
+
 log="" pid=""
 first_sid() { jq -rR 'fromjson? | .sessionID // empty' "$log" | head -1; }
+
+# The agent's step cap; a project's opencode.json overrides the global one. Empty if unknown (no --agent, or JSONC).
+step_cap() {
+  local agent="" cap="" i f n
+  for i in "${!args[@]}"; do
+    case ${args[i]} in --agent) agent=${args[i+1]:-} ;; --agent=*) agent=${args[i]#*=} ;; esac
+  done
+  for f in "${XDG_CONFIG_HOME:-$HOME/.config}/opencode/opencode.json" "$(git rev-parse --show-toplevel 2>/dev/null || pwd)/opencode.json"; do
+    n=$(jq -r --arg a "$agent" '.agents[$a].steps // empty' "$f" 2>/dev/null); cap=${n:-$cap}
+  done
+  echo "$cap"
+}
+# Refusals, errors and footer go to stderr so stdout stays the answer.
+report() {
+  sed 's/\x1b\[[0-9;]*m//g' "$log" | grep -F 'auto-rejecting' | sed 's/^/[oc-run] REFUSED: /'
+  if grep -qF 'permission requested: external_directory' "$log"; then
+    echo "[oc-run] decide: if the task needs that directory, resume with -s $(first_sid) --allow <dir>; otherwise report it as not read"
+  fi
+  jq -rRs '
+    [split("\n")[] | fromjson? | select(type == "object")] as $ev
+    | ($ev[] | select(.type == "tool_use" and .part.state.status == "error")
+        | "[oc-run] tool error: \(.part.tool) \(.part.state.input | tostring | .[0:120]): \(.part.state.error | tostring | .[0:200])"),
+      ($ev[] | select(.type == "error") | "[oc-run] error: \(.error // . | tostring | .[0:300])"),
+      ([$ev[] | select(.type == "step_finish") | .part.tokens] as $t
+        | "[oc-run] session=\([$ev[] | .sessionID // empty] | first // "none") steps=\($t | length) tokens in=\([$t[].input // 0] | add // 0) cache_read=\([$t[].cache.read // 0] | add // 0) out=\([$t[].output // 0] | add // 0)")
+  ' "$log"
+  local steps cap; steps=$(jq -rR 'fromjson? | select(.type? == "step_start") | 1' "$log" | wc -l); cap=$(step_cap)
+  if [ -n "$cap" ] && [ "$steps" -ge "$cap" ]; then
+    echo "[oc-run] step cap reached ($steps/$cap): probably unfinished, whatever the exit code; resume with -s $(first_sid)"
+  fi
+  # Anything that is neither JSON nor a refusal (crash text, bad model name) would otherwise vanish.
+  grep -v '^{' "$log" | sed 's/\x1b\[[0-9;]*m//g' | grep -vF 'auto-rejecting' | grep -v '^\s*$' \
+    | sed -E 's/^worktree (.*)/[oc-run] worktree: \1 (remove when done)/; /^\[oc-run\]/!s/^/[oc-run] stderr: /' | head -20
+} >&2
 
 on_signal() {
   if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
@@ -43,28 +85,30 @@ on_signal() {
     # Killing the client normally aborts the run; interrupt server-side too so nothing keeps burning tokens.
     [ -n "$sid" ] && opencode api POST "/api/session/$sid/interrupt" --data '{}' >/dev/null 2>&1
     kill "$pid" 2>/dev/null; wait "$pid" 2>/dev/null
-    echo "[oc-run] interrupted session=${sid:-unknown} log=$log" >&2
+    report
+    if [ "${1:-}" = timeout ]; then
+      echo "[oc-run] timed out after ${limit}s: edits so far are on disk, check git status; resume with -s ${sid:-unknown} log=$log" >&2
+    else
+      echo "[oc-run] interrupted session=${sid:-unknown} log=$log" >&2
+    fi
   fi
   exit 143
 }
 trap on_signal TERM INT HUP
+trap 'on_signal timeout' USR1
 
-while :; do
-  log=$(mktemp "${TMPDIR:-/tmp}/oc-run.XXXXXX.jsonl")
-  opencode run --archived --title "${OC_TITLE:-subagent}" --format json "${args[@]}" >"$log" 2>&1 &
-  pid=$!
-  wait "$pid"; rc=$?
-  pid=""
-  [ "$rc" -ne 0 ] && [ "${#fallbacks[@]}" -gt 0 ] || break
-  failure=$(model_failure); [ -n "$failure" ] || break
-  echo "[oc-run] $model failed: $failure; trying ${fallbacks[0]}" >&2
-  # The next attempt gets its own worktree. Without --force, Git keeps this one if it has changes.
-  worktree=$(sed 's/\x1b\[[0-9;]*m//g' "$log" | sed -n 's/^worktree //p' | head -1)
-  [ -z "$worktree" ] || git worktree remove "$worktree" >/dev/null 2>&1 || echo "[oc-run] worktree: $worktree (from the failed attempt; remove when done)" >&2
-  rm -f "$log"
-  model=${fallbacks[0]}; fallbacks=("${fallbacks[@]:1}")
-  case ${args[at]} in -m=*|--model=*) args[at]="--model=$model" ;; *) args[at]=$model ;; esac
-done
+if [ "$limit" -gt 0 ]; then
+  # Detached from our output, and takes its sleep along when killed: otherwise a piped caller waits out the full limit.
+  ( trap 'kill "$!" 2>/dev/null; exit' TERM; sleep "$limit" & wait "$!" && kill -USR1 "$$" ) >/dev/null 2>&1 &
+  watchdog=$!
+  trap 'kill "$watchdog" 2>/dev/null' EXIT
+fi
+
+log=$(mktemp "${TMPDIR:-/tmp}/oc-run.XXXXXX.jsonl")
+opencode run --archived --title "${OC_TITLE:-subagent}" --format json "${args[@]}" >"$log" 2>&1 &
+pid=$!
+wait "$pid"; rc=$?
+pid=""
 
 # Final answer: text parts of the last step (fallback: last text part anywhere).
 answer=$(jq -rRs '
@@ -76,21 +120,6 @@ answer=$(jq -rRs '
 if [ -n "$answer" ]; then printf '%s\n' "$answer"
 else echo "[oc-run] WARNING: no final answer (step limit hit, model error, or killed); see errors below" >&2; fi
 
-# Refusals, errors and footer go to stderr so stdout stays the answer.
-{
-  sed 's/\x1b\[[0-9;]*m//g' "$log" | grep -F 'auto-rejecting' | sed 's/^/[oc-run] REFUSED: /'
-  jq -rRs '
-    [split("\n")[] | fromjson? | select(type == "object")] as $ev
-    | ($ev[] | select(.type == "tool_use" and .part.state.status == "error")
-        | "[oc-run] tool error: \(.part.tool) \(.part.state.input | tostring | .[0:120]): \(.part.state.error | tostring | .[0:200])"),
-      ($ev[] | select(.type == "error") | "[oc-run] error: \(.error // . | tostring | .[0:300])"),
-      ([$ev[] | select(.type == "step_finish") | .part.tokens] as $t
-        | "[oc-run] session=\([$ev[] | .sessionID // empty] | first // "none") steps=\($t | length) tokens in=\([$t[].input // 0] | add // 0) cache_read=\([$t[].cache.read // 0] | add // 0) out=\([$t[].output // 0] | add // 0)")
-  ' "$log"
-  # Anything that is neither JSON nor a refusal (crash text, bad model name) would otherwise vanish.
-  grep -v '^{' "$log" | sed 's/\x1b\[[0-9;]*m//g' | grep -vF 'auto-rejecting' | grep -v '^\s*$' \
-    | sed -E 's/^worktree (.*)/[oc-run] worktree: \1 (remove when done)/; /^\[oc-run\]/!s/^/[oc-run] stderr: /' | head -20
-} >&2
-
+report
 if [ "$rc" -eq 0 ]; then rm -f "$log"; else echo "[oc-run] exit=$rc log=$log" >&2; fi
 exit "$rc"
